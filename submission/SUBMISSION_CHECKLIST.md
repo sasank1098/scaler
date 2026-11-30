@@ -5,8 +5,10 @@
 - [x] Docker Compose, health check and persistent volume definitions
 - [x] Verify Docker Desktop build, health, and restart with a real volume on alternate host port 3017
 - [x] Render and inspect the 10-slide PDF deck
+- [x] Publish the source and submission package to GitHub
 - [ ] Verify live microphone recognition and playback on a supported device
-- [ ] Verify public HTTPS deployment
+- [x] Verify temporary public HTTPS deployment
+- [ ] Arrange stable hosting if judging requires a fixed URL or continued availability after the local host shuts down
 - [ ] Record, review and upload a video under three minutes
 - [ ] Complete production account authentication and restricted worksite memberships before using real worker records
 

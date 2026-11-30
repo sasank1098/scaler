@@ -1,6 +1,10 @@
 # Deployment report
 
-The repository target is https://github.com/sasank1098/scaler. Public HTTPS deployment has not been verified.
+The repository target is https://github.com/sasank1098/scaler. The [public HTTPS demo](https://allocated-tape-minerals-rick.trycloudflare.com) was verified on 30 November 2026.
+
+The demo runs in a separate Node.js container with a dedicated, persistent SQLite volume. A Cloudflare Quick Tunnel provides HTTPS. The public application was verified with the home page, health endpoint, Secure session cookie, seeded discrepancy, and a fictional payment and acknowledgment. No hosting fees were incurred. The hostname can change after tunnel recreation and the demo depends on this host staying online. For a fixed hackathon link, use an authenticated host with a persistent volume. [Cloudflare Quick Tunnel limits](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
+
+The app container is `shramvaani-public-app` and the tunnel container is `shramvaani-https`. To close public access while preserving the database, run `docker stop shramvaani-https`. A later tunnel start can assign a new URL.
 
 | Option | Fit for this build |
 |---|---|
