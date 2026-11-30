@@ -73,8 +73,9 @@ try {
     const fill=(selector,entries)=>run(`{const form=document.querySelector(${JSON.stringify(selector)});for(const [name,value] of Object.entries(${JSON.stringify(entries)}))form.elements[name].value=value;form.requestSubmit();true}`);
     const review=async()=>{
       await wait("document.querySelector('#review')?.open",'confirmation modal');
-      await click('#review button[value=confirm]');
-      await wait("document.querySelector('#message')?.textContent.startsWith('Saved.')",'confirmed action');
+      // The dialog closes before its queued close handler runs. Discard the previous success message.
+      await run("document.querySelector('#message').textContent='';document.querySelector('#review button[value=confirm]').click();true");
+      await wait("!document.querySelector('#review')?.open && !document.querySelector('#content').inert && document.querySelector('#message')?.textContent.startsWith('Saved.')",'confirmed action');
     };
     return {run,visit,wait,click,choose,fill,review,sessionId};
   }
@@ -168,7 +169,7 @@ try {
   await contractor.fill('#payments form',{amount:800});
   await contractor.review();
   await focus(worker);
-  await worker.wait("document.querySelector('#payments details')",'worker payment');
+  await worker.wait("document.querySelector('#payments article input[name=received]')",'worker payment');
   await worker.run("document.querySelector('#payments details').open=true; document.querySelector('#payments form').requestSubmit();true");
   await worker.review();
   await focus(contractor);
@@ -208,6 +209,74 @@ try {
       assert.equal(await client.run("innerWidth==="+width+" && document.documentElement.scrollWidth<=innerWidth && document.querySelector('#mic').offsetWidth>=44"),true,'dashboard width '+width);
     }
   }
+  async function formByTitle(client,area,title,values={}){
+    const selector=JSON.stringify(area+' details'),caption=JSON.stringify(title);
+    const lookup=`[...document.querySelectorAll(${selector})].find(x=>x.querySelector('summary')?.textContent===${caption})`;
+    await client.wait('Boolean('+lookup+')','form '+title);
+    const submitted=await client.run(`{const d=${lookup};d.open=true;const f=d.querySelector('form');for(const [k,v] of Object.entries(${JSON.stringify(values)}))f.elements[k].value=v;const issue=[...f.elements].find(e=>!e.validity?.valid && e.willValidate);if(!issue)f.requestSubmit();issue?issue.name+': '+issue.validationMessage:document.querySelector('#review').open?'open':document.querySelector('#message').textContent}`);
+    assert.equal(submitted,'open',title+' should open a confirmation ('+submitted+')');
+    await client.review();
+  }
+  const contains=(client,selector,word)=>client.wait('document.querySelector('+JSON.stringify(selector)+')?.textContent.includes('+JSON.stringify(word)+')',word);
+  await focus(worker);
+  await formByTitle(worker,'#disputes','Private concern',{note:'QA private '+fixture});
+  await formByTitle(worker,'#disputes','Raise dispute',{category:'Missing payment',note:'Review missing transfer '+fixture});
+  await focus(contractor);
+  await contains(contractor,'#disputes','Review missing transfer '+fixture);
+  assert.equal(await contractor.run("document.body.textContent.includes("+JSON.stringify('QA private '+fixture)+")"),false);
+  await formByTitle(contractor,'#disputes','Reject',{note:'Please check the bank date'});
+  await focus(worker);
+  await contains(worker,'#disputes','Please check the bank date');
+  await formByTitle(worker,'#disputes','Propose an alternative',{note:'Discuss the transfer on Saturday'});
+  await focus(contractor);
+  await contains(contractor,'#disputes','Discuss the transfer on Saturday');
+  await contractor.choose('Accept resolution');await contractor.review();
+  await focus(worker);await contains(worker,'#disputes','Resolved');
+
+  async function newSite(site){
+    await focus(contractor);
+    await contractor.run("document.querySelector('.connection-form input').value="+JSON.stringify(site)+";document.querySelector('.connection-form').requestSubmit();true");
+    const fresh=await contractor.wait("document.querySelector('.invite-code')?.textContent && document.querySelector('.invite-code').textContent!=="+JSON.stringify(newSite.lastCode ?? code)+" && document.querySelector('.invite-code').textContent",'new invitation');
+    newSite.lastCode=fresh;
+    await focus(worker);
+    await worker.run("document.querySelector('.connection-form input').value="+JSON.stringify(fresh)+";document.querySelector('.connection-form').requestSubmit();true");
+    await contains(worker,'#connections','invited you to '+site);
+    await worker.choose('Accept invitation');
+    for(const client of [worker,contractor]){
+      await focus(client);
+      await client.wait("[...document.querySelectorAll('#relationship option')].some(x=>x.text.includes("+JSON.stringify(site)+"))",'new worksite listed');
+      await client.run("{const sel=document.querySelector('#relationship'); sel.value=[...sel.options].find(x=>x.text.includes("+JSON.stringify(site)+")).value;sel.dispatchEvent(new Event('change'));true}");
+      await contains(client,'#agreements',client===worker?'not proposed':'No work agreement');
+    }
+    await formByTitle(contractor,'#agreements','Create work agreement');
+    await focus(worker);await contains(worker,'#agreements','Proposed');
+    await worker.choose('Accept');await worker.review();
+  }
+  async function say(client,text){
+    await client.run("document.querySelector('#transcript').value="+JSON.stringify(text)+";document.querySelector('#voice-form').requestSubmit();true");
+    await client.review();
+  }
+  for(const [speaker,reviewer] of [[worker,contractor],[contractor,worker]]){
+    const fromWorker=speaker===worker;
+    await newSite('Bilateral QA '+(fromWorker?'one':'two')+' '+fixture);
+    await focus(speaker);await contains(speaker,'#agreements','Active');
+    await say(speaker,fromWorker?'I worked eight hours and received 900 rupees':'He worked eight hours and I paid him 900 rupees');
+    await contains(speaker,'#hours',fromWorker?'Awaiting contractor response':'Awaiting worker response');
+    await focus(reviewer);await contains(reviewer,'#hours','Accept hours');
+    await reviewer.choose('Accept hours');await reviewer.review();
+    if(fromWorker)await formByTitle(reviewer,'#payments','Confirm payment made');
+    else await say(reviewer,'Confirm that I received 900 rupees');
+    await focus(speaker);
+    await contains(speaker,'#hours','Confirmed');
+    await contains(speaker,'#payments','Acknowledged');
+    if(!fromWorker){
+      await focus(worker);await say(worker,'I received 900 rupees');
+      assert.equal(await worker.run("document.querySelectorAll('#payments input[name=received]').length"),0);
+      assert.equal(await worker.run("[...document.querySelectorAll('#payments article h3')].filter(x=>x.textContent==='₹900 · settlement').length"),1);
+      await contains(worker,'#payments','Linked payment');
+    }
+  }
+  console.log('Bilateral browser checks passed: private concern, shared dispute, rejection and revised resolution, both compound submission directions, counterparty hours and receipt review, acknowledged payment link.');
   await worker.visit('/demo');
   await worker.wait("document.querySelector('#disputes')?.textContent.includes('₹300')",'isolated Raju demo');
   await worker.run(`for(const [id,value] of Object.entries({role:'contractor',worker:'suresh',locale:'te-IN'})){const el=document.getElementById(id);el.value=value;el.dispatchEvent(new Event('change'));}true`);

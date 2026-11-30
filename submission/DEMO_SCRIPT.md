@@ -1,14 +1,15 @@
-# ShramVaani demo script
+# ShramVaani demo narration
 
-Target runtime **2:52**. Use two separate browser profiles and two test accounts. Prepare the contractor and worker account forms before recording. Raju’s seeded claims remain available in the separate demo. Select the matching locale for each spoken command and test recognition and playback before recording.
+Target length 2 minutes 55 seconds. Prepare one synthetic worker and one synthetic contractor in separate profiles. Connect them at a fresh worksite. Accept a daily agreement of ₹800 for eight regular hours and ₹150 per overtime hour, effective today. Keep both profiles visible and label them Worker and Contractor. Use the typed command field on camera unless physical speech recognition and playback have been checked on the recording device.
 
-| Time | Screen and narration |
-|---|---|
-| 0:00–0:19 | Show the landing page. “A verbal wage agreement can leave two people with different records. ShramVaani gives each person a way to record what happened.” Point to the fictional demo entry. |
-| 0:19–0:47 | Register the two accounts, create an invitation as the contractor and accept it in the worker’s profile. Propose ₹800 for eight hours with ₹150 hourly overtime. In the worker profile, review and accept the agreement. Use a verified voice command or show the typed fallback. |
-| 0:47–1:10 | Switch voice to English. Say “I worked eight regular hours and two overtime hours.” Confirm and show the worker claim. |
-| 1:10–1:32 | Open the contractor profile and say “Worked eight hours today.” Confirm. Open Disputes. “The worker’s claim is ₹1,100. The contractor’s is ₹800. The ₹300 difference stays visible.” |
-| 1:32–1:57 | Propose a 10-hour resolution from the contractor view. Switch to Worker. Listen and accept. Show both original claims alongside the resolution. |
-| 1:57–2:30 | Open the contractor profile. Say “I paid 300 rupees through UPI for wages today.” Confirm. Open the worker profile. Say “I received 300 rupees.” Confirm. |
-| 2:30–2:45 | Ask “How much money is pending?” The resolved amount is ₹1,100 and ₹300 was acknowledged, leaving ₹800 outstanding. Download the PDF wage statement and show the outstanding line. |
-| 2:45–2:52 | Show ShramVaani and the tagline. Display verified repository and hosted links if available. |
+| Time | Screen | Narration |
+| --- | --- | --- |
+| 0:00–0:18 | Show the landing page, then the active agreement in both profiles. | “These two people signed in separately and accepted the same wage terms. Each has their own account of the shift.” |
+| 0:18–0:45 | As the worker, enter “I worked ten hours and received 900 rupees.” Pause on the confirmation dialog so both items can be read. Confirm. | “One sentence reports two things. The worker checks the hours and the receipt before submitting. The contractor still needs to review both.” |
+| 0:45–1:10 | Show the pending hours on the contractor dashboard. Point out **Accept hours** and **Request correction**. Use **Report independent duration** to submit eight hours. | “The contractor remembers eight hours. Both claims remain on the record. The daily rate covers ₹800. Two overtime hours account for the ₹300 difference.” |
+| 1:10–1:42 | In the worker profile choose **Raise dispute**, select **Overtime disagreement**, link today’s attendance, and propose ten hours with zero break. Show the sharing notice. Submit. Open the dispute as contractor and accept the resolution. | “The worker asks the contractor to review the overtime. A private concern stays in the worker account. This shared dispute names the attendance record and exactly what would change. Once both agree, earned wages become ₹1,100.” |
+| 1:42–2:15 | On the contractor dashboard open the worker’s ₹900 receipt. Verify this is a fresh worksite with no matching payment. Choose **Confirm payment made** and review the separate payment. Switch to the worker dashboard. | “The contractor confirms the transfer the worker reported. The receipt links to one acknowledged payment. When a payment already exists, the parties can identify and link it instead.” |
+| 2:15–2:42 | Ask “How much money is pending?” Download the PDF and show the earnings, paid and outstanding lines. | “Both accounts now show ₹1,100 earned and ₹900 received. The remaining ₹200 appears on the wage statement.” |
+| 2:42–2:55 | Show the registration-free Raju demo and the project links. | “Judges can explore the seeded example without signing up. Every hour counts. Every rupee matters.” |
+
+For another take, create a fresh synthetic work relationship. Reusing an acknowledged transfer or the same work date on an existing record changes what the reviewer will see.

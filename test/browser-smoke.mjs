@@ -50,15 +50,18 @@ try {
   await until(()=>evaluate("document.querySelector('#greeting').textContent==='Contractor dashboard'"),'Role switch did not render.');
   await evaluate("document.querySelector('#transcript').value='I paid Raju 300 rupees through UPI for wages today'; document.querySelector('#voice-form').requestSubmit(); true");
   await until(()=>evaluate("document.querySelector('#review').open && document.querySelector('#summary').textContent.includes('₹300')"),'Payment preview did not open.');
-  assert.equal(await evaluate("document.querySelector('#payments').textContent.includes('Pending acknowledgment')"),false);
+  assert.equal(await evaluate("document.querySelector('#payments').textContent.includes('Awaiting worker response')"),false);
   await evaluate("document.querySelector('#review button[value=confirm]').click(); true");
-  await until(()=>evaluate("document.querySelector('#payments').textContent.includes('Pending acknowledgment')"),'Confirmed payment did not render.');
+  await until(()=>evaluate("document.querySelector('#payments').textContent.includes('Awaiting worker response')"),'Confirmed payment did not render.');
   console.log('Chrome smoke passed: dashboard, seeded dispute, role switch, typed intent, and payment review.');
 } finally {
+  if(chrome.exitCode===null){
+    const exited=once(chrome,'exit');
+    if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({id:0,method:'Browser.close'}));
+    await Promise.race([exited,delay(2000)]);
+    if(chrome.exitCode===null && !chrome.killed){chrome.kill();await Promise.race([exited,delay(1500)]);}
+  }
   socket?.close();
-  const exited=once(chrome,'exit');
-  chrome.kill();
-  await Promise.race([exited,delay(1500)]);
   const closed=once(server,'close');
   server.close();
   await closed;

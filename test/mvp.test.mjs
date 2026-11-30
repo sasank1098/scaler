@@ -123,6 +123,23 @@ test('MVP workflow with independent accounts, additive migration, authorization 
     await request('/api/auth/login',401,{body:{email:'worker@example.test',password:'wrong-password'}});
     const session=await request('/api/auth/login',200,{body:{email:'worker@example.test',password}});
     assert.equal((await state(session)).balances[id].outstanding,30000);
+    await act(session,'financialReport',{date,meaning:'received',amount:90000,kind:'settlement'});
+    const r=(await state(contractor)).reports.find(x=>x.meaning==='received');
+    const approval={id:r.id,version:0,reply:'accept',paymentId:'new',candidates:r.candidates};
+    await act(stranger,'reviewReceipt',approval,404);
+    await act(session,'reviewReceipt',approval,403);
+    const approve={relationship:relationship.id,confirmed:true,key:randomUUID(),action:{type:'reviewReceipt',worker:id,...approval}};
+    for(let i=0;i<2;i++) await request('/api/work/action',200,{cookie:contractor.cookie,body:approve});
+    assert.equal((await state(session)).payments.length,2);
+    await act(contractor,'reviewReceipt',approval,409);
+    const separate=await request('/api/work/state?relationship='+second.id,200,otherContractor);
+    assert.equal(separate.payments.length,0);
+    await request('/api/work/action',409,{cookie:otherContractor.cookie,body:{...approve,relationship:second.id,key:randomUUID()}});
+    await act(session,'concern',{note:'PRIVATE ONLY'});
+    await act(session,'raiseDispute',{category:'Missing payment',note:'Shared issue'});
+    const contractorView=await state(contractor);
+    assert.equal(JSON.stringify(contractorView).includes('PRIVATE ONLY'),false);
+    assert.equal(contractorView.sharedDisputes[0].reason,'Shared issue');
   } finally {
     if(server) await stop();
     rmSync(folder,{recursive:true,force:true});

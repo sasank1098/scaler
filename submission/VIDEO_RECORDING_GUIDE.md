@@ -1,11 +1,17 @@
 # Record and submit the demo
 
-1. Start the application and open http://localhost:3000 in a browser with Web Speech recognition. Allow microphone access.
+1. Open http://localhost:3017 in a browser with Web Speech recognition. Use two test profiles for the worker and contractor. Allow microphone access when testing real speech.
 2. Test recognition with “How much money is pending?” Confirm that a transcript appears and an amount is spoken. In Agreements, test **Listen** separately with Hindi and Telugu selected. For each language note whether recognition returns the expected command and playback uses a matching voice.
 3. Use OBS or another available screen recorder. Capture the browser window, microphone and browser playback. Use 1920×1080 when practical. Record a short clip and verify both audio sources are audible.
-4. In a separate browser session, rehearse the script. Reset that fictional session after rehearsal. If the browser speech service fails, show the typed command fallback plainly.
+4. Rehearse in a fresh test relationship. Keep the contractor and worker dashboards visible. Show the confirmation dialog and the receiving party’s review. Use the typed fallback on camera if recognition is unavailable.
 5. Record the actual workflow following [DEMO_SCRIPT.md](DEMO_SCRIPT.md). Export H.264/AAC MP4 to `submission/ShramVaani_Demo.mp4` and check playback and duration. Keep the runtime under three minutes.
-6. In YouTube Studio choose **Create → Upload videos**, choose the MP4, set visibility to **Unlisted** or **Public**, then save. Open the resulting link in a private browser and paste it into [SUBMISSION_LINKS.md](SUBMISSION_LINKS.md).
+6. Keep the reviewed recording locally for submission approval.
+
+## Local recording capability
+
+A feasibility run captured four frames of the real ShramVaani landing page and registration dialog using the Chrome DevTools screencast API. Windows Speech synthesized 5.05 seconds of English narration with Microsoft Zira Desktop. Chrome encoded the captured frames and narration into a 456,748-byte WebM with VP8 video and Opus audio. The probe covered capture, track creation and encoding. The full narrated walkthrough and a listening review remain pending.
+
+Clipchamp is installed for local editing. FFmpeg and OBS were unavailable on the command path during verification. The probe used the browser encoder directly. For a final recording, run the two-profile script with synthetic records, retain the timing of the live actions, label synthesized narration if used, and review legibility and audio before export.
 
 ## Live audio verification
 

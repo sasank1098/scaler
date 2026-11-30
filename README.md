@@ -6,13 +6,14 @@ ShramVaani is a voice-first wage record MVP for informal construction work. Work
 
 ## Run locally
 
-```sh
-docker compose up --build
+```powershell
+$env:SHRAMVAANI_HOST_PORT='3017'
+docker compose up -d --build app
 ```
 
-Open http://localhost:3000. The Compose volume `records` holds the SQLite database across container restarts. No .env file, application credentials or models are needed. For development outside Docker, use Node.js 24 or later and run `npm start`. The server binds to 0.0.0.0 and serves the frontend and API on the same port. Click the demo role selector to switch roles. Raju starts with a fictional two-hour discrepancy worth ₹300.
+Open http://localhost:3017. The Compose volume `records` holds the SQLite database across container restarts. No .env file, application credentials or models are needed. For development outside Docker, use Node.js 24 or later and run `npm start`. The server binds to 0.0.0.0 and serves the frontend and API on the same port. Click the demo role selector to switch roles. Raju starts with a fictional two-hour discrepancy worth ₹300.
 
-If port 3000 is already in use, set `SHRAMVAANI_HOST_PORT` before starting Compose. For example, run `$env:SHRAMVAANI_HOST_PORT='3017'` in PowerShell and open http://localhost:3017.
+The container listens on port 3000. The command above keeps this installation’s host port and named volume.
 
 ```mermaid
 flowchart LR
@@ -20,7 +21,8 @@ flowchart LR
     B --> C[Review and confirm]
     C --> D[Node HTTP API and wage rules]
     D --> E[(SQLite)]
-    D --> F[Dashboard and browser speech playback]
+    D --> F[Counterparty review on the shared dashboard]
+    F --> D
 ```
 
 ## Accounts and demo
@@ -58,7 +60,13 @@ Browser speech was selected to avoid native build dependencies and model downloa
 
 The same parser handles speech and typed commands. For example, “Yesterday I worked ten hours with a thirty-minute break” proposes an independent daily claim. “I worked eight hours and received two thousand rupees” previews both the attendance claim and receipt. Confirming a combined proposal saves every item in a single database transaction. Cancel or choose **Edit command** to revise it.
 
-An independent statement of money earned, owed, promised or received appears in **Payments and advances** with its author. The server calculates wages from the accepted agreement. A worker receipt can acknowledge an identifiable pending payment for the same worker, date and payment type. An unmatched receipt stays an independent report. The contractor can declare an actual payment without specifying the payment method. The worker must separately acknowledge it. The parser supports a bounded set of intents and date expressions.
+After the submitter checks the transcript, the other party reviews the hours in **Work hours**. They can accept, reject with a reason, ask for a correction or submit independent hours. Differences go through the wage comparison. A revised claim keeps the prior duration in its history. Check-ins and breaks remain timestamped events.
+
+A worker can report a receipt before the contractor declares the payment. In **Payments and advances**, the contractor can confirm a separate payment, select an existing transaction, reject the report or request corrected details. A worker can acknowledge a contractor declaration in full or enter the amount actually received. **Link existing acknowledgment** connects a report to a settled payment and preserves both entries in the audit history. The balance counts that payment once. For ambiguous matches, select the transaction or explicitly report a separate receipt. Amounts promised, owed or claimed remain attributed statements. Contractual earnings use the accepted agreement.
+
+In **Disputes**, **Raise dispute** shares the reason and optional linked record with the contractor. **Private concern** stays worker-only. Both parties can read a rejection and propose revised terms. For a financial adjustment, select the attendance or payment record and propose the hours or receipt amount. Acceptance updates that record and the balance. Discussion-only resolutions leave the figures as recorded. Agreement changes still require a new version.
+
+Supported review commands include “Accept the worker’s attendance for today” and “Confirm that I received 900 rupees.” Both open a confirmation dialog. For ambiguous matches, older claims and detailed adjustments, use the dated record controls.
 
 The work-hours card shows today's check-in, accumulated break minutes, and check-out in the worksite timezone. Its enabled buttons come from the same attendance rules used by the server. Open account dashboards refresh on focus, navigation and a 3.5-second polling interval. Background refresh defers rendering while a work form has focus or a proposal is being reviewed.
 

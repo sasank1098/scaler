@@ -48,7 +48,7 @@ function extractReport(text,t,context,person) {
   const common={worker:person,date:day};
   const error=()=>({error:'Please clarify the hours, amount and whether the money was owed, paid or received.'});
   if (/tomorrow|last (?:week|month)|\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|n['’]t|\b(?:not|never|unless|maybe|if|will|might|would)\b|नहीं|లేదు|\d{4}-\d{2}-\d{2}|-\d/.test(text.toLowerCase()) || yesterday && /today|आज|ఈరోజు/.test(t)) return error();
-  const clauses=t.replace(/out of(?: the)?/g,' and owed ').split(/\s+(?:and|but|और|लेकिन|కానీ|మరియు)\s+|\s+(?=నాకు|నేను అతనికి)|\s+(?=my contractor|i paid|i received)/);
+  const clauses=t.replace(/^\s*confirm (?:that )?(?=i received)/,'').replace(/out of(?: the)?/g,' and owed ').split(/\s+(?:and|but|और|लेकिन|కానీ|మరియు)\s+|\s+(?=నాకు|నేను అతనికి)|\s+(?=my contractor|i paid|i received)/);
   let minutes=0,breakMinutes=0,work=false,parsedBreak=false;
   const actions=[];
   for(const clause of clauses.filter(Boolean)){
@@ -70,14 +70,26 @@ function extractReport(text,t,context,person) {
     if (role==='contractor' && meaning==='paid'){
       if(/paid me|gave me|he paid|she paid/.test(clause)) return error();
       const method=/upi/.test(clause)?'UPI':/cash|नकद|నగదు/.test(clause)?'Cash':'Unspecified';
-      actions.push({...common,type:'pay',amount,kind,method});
+      const receipts=(state.reports ?? []).filter(r=>r.worker===person && r.meaning==='received' && r.date===day && r.kind===kind && r.amount===amount && !r.paymentId);
+      if(receipts.length){
+        const r=receipts[0];
+        if(receipts.length!==1 || r.candidates?.length || ['Rejected','Correction requested'].includes(r.status)) return {error:'Choose the receipt or a separate transaction in Payments.'};
+        actions.push({...common,type:'reviewReceipt',id:r.id,version:r.versionNumber ?? 0,reply:'accept',paymentId:'new',candidates:[],amount,kind,method});
+      } else actions.push({...common,type:'pay',amount,kind,method});
     } else if(role==='worker' && (meaning==='received'||meaning==='paid')){
       if(meaning==='paid' && !/paid me|contractor paid|ठेकेदार|ఇచ్చారు/.test(clause) && !/my contractor promised/.test(t)) return error();
-      const pending=state.payments.filter(p=>p.worker===person && p.received===null && p.kind===kind && p.date===day);
-      const exact=pending.filter(p=>p.amount===amount);
-      if(exact.length>1 || (!exact.length && pending.length>1)) return error();
-      const target=exact[0] ?? pending[0];
-      actions.push(target?{...common,type:'paymentReply',id:target.id,received:amount}:{...common,type:'financialReport',meaning:'received',kind,amount});
+      const method=/upi/.test(clause)?'UPI':/cash|नकद|నగదు/.test(clause)?'Cash':'Unspecified';
+      const candidates=state.payments.filter(p=>p.worker===person && p.kind===kind && p.date===day && (method==='Unspecified' || !p.method || p.method==='Unspecified' || p.method===method));
+      const exact=candidates.filter(p=>p.amount===amount || (p.resolution?.status==='Mutually resolved' && p.resolution.amount===amount));
+      if(exact.length>1 || (!exact.length && candidates.length>1)) return {error:'Identify the payment in Payments using its date, type and reference, or report a separate receipt.'};
+      const target=exact[0] ?? candidates[0];
+      const report={...common,type:'financialReport',meaning:'received',kind,amount,method};
+      if(!target) actions.push(report);
+      else if(target.received===null) actions.push({...common,type:'paymentReply',id:target.id,version:target.versionNumber ?? 0,received:amount});
+      else if((target.resolution?.status==='Mutually resolved'?target.resolution.amount:target.received)===amount &&
+        (target.amount===target.received || target.resolution?.status==='Mutually resolved'))
+        actions.push({...report,paymentId:target.id,paymentVersion:target.versionNumber ?? 0});
+      else return {error:'Choose the existing payment to propose a correction, or report a separate receipt.'};
     } else if(['owed','earned','promised'].includes(meaning)){
       actions.push({...common,type:'financialReport',meaning,kind,amount});
     } else return error();
@@ -116,6 +128,16 @@ export function intent(text, context) {
   if(/विवाद.*(?:कौन|दिखा)|कौन.*विवाद|వివాద.*(?:ఏవి|చూపించ)/.test(transcript))return {query:'disputes',person};
   if (/outstanding wages|how much.*owe/.test(transcript)) return {query:'balance',person};
   if (/under dispute|claims.*dispute/.test(transcript)) return {query:'disputes',person};
+  if(/attendance|work hours|हाजिरी|उपस्थिति|పని గంటలు|హాజరు/.test(transcript) && /accept|confirm|correction|स्वीकार|सुधार|అంగీకరించ|సవరించ/.test(transcript)){
+    const affirmative=/^(?:please )?(?:accept|confirm|request a correction to)\b/.test(transcript) ||
+      /(?:स्वीकार (?:करें|करो)|सुधार (?:माँगें|करें)|అంగీకరించండి|సవరించండి)[ .]*$/.test(transcript);
+    if(!affirmative || /\b(?:not|never|if|maybe|except|unless|yesterday|tomorrow|last|next|and|but|or|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|और|మరియు|कल|నిన్న|नहीं|मत |వద్దు|లేదు|\d/.test(transcript) || /[?？]/.test(text))return stop('Choose the dated attendance claim in Work hours.');
+    const rows=(state.records ?? []).filter(r=>r.worker===person && r.date===state.today && !r.claims[role] && !r.resolution && !['Rejected','Correction requested'].includes(r.status));
+    if(rows.length!==1) return stop('Choose a pending attendance claim in Work hours.');
+    const row=rows[0],correct=/correction|सुधार|సవరించ/.test(transcript);
+    const claim=row.claims[role==='worker'?'contractor':'worker'];
+    return action('claimReview',{id:row.id,date:row.date,version:row.versionNumber ?? 0,reply:correct?'correct':'accept',minutes:claim.minutes,breakMinutes:claim.breakMinutes,...(correct?{note:text}:{})});
+  }
   const financial=meanings.some(([,pattern])=>pattern.test(transcript));
   const timed=/\d\s*(?:(?:regular|extra|overtime)\s+)?(?:hours?|hrs?|ghante?|घंट|గంట|minutes?|मिनट|నిమిష)/.test(transcript);
   if(!/how (?:much|many)|daily wage|hourly wage|agreement|resolve|resolution|request|need to work|approve|reject|clarification|मजदूरी.*घंट|రోజు కూలి/.test(transcript) &&

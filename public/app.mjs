@@ -24,6 +24,10 @@ const voiceText={
 const voiceCopy=()=>voiceText[locale()] ?? voiceText['en-IN'];
 function voiceLabels() {
   const t=voiceCopy();
+  $('review').querySelector('h2').textContent=tr('Review before saving','दर्ज करने से पहले जाँचें','నమోదుకు ముందు సమీక్షించండి');
+  $('voice-confirm').textContent=tr('Say confirm','बोलकर पुष्टि करें','మాటలతో నిర్ధారించండి');
+  $('review').querySelector('[value=confirm]').textContent=tr('Confirm','पुष्टि करें','నిర్ధారించండి');
+  $('review').querySelector('[value=cancel]').textContent=tr('Cancel','रद्द करें','రద్దు చేయండి');
   $('voice-title').textContent=t.title;
   $('voice-example').textContent=t[role()];
   $('transcript').placeholder=t.input;
@@ -65,7 +69,12 @@ const show = (text, read=false) => {
 const person = id => state.people.find(x=>x.id===id)?.name ?? id;
 const siteName = id => state.sites.find(x=>x.id===id)?.name ?? id;
 const selected = rows => rows.filter(x=>x.worker===worker());
-const mark = text => node('span',text,'badge');
+const mark = text => node('span',({
+  'Awaiting contractor response':tr(text,'ठेकेदार की प्रतिक्रिया की प्रतीक्षा','కాంట్రాక్టర్ స్పందన కోసం వేచి ఉంది'),
+  'Awaiting worker response':tr(text,'कामगार की प्रतिक्रिया की प्रतीक्षा','కార్మికుడి స్పందన కోసం వేచి ఉంది'),
+  'Correction requested':tr(text,'सुधार का अनुरोध','సవరణ కోరారు'),Rejected:tr(text,'अस्वीकृत','తిరస్కరించారు'),
+  Confirmed:tr(text,'दोनों ने पुष्टि की','ఇరువురూ నిర్ధారించారు'),Acknowledged:tr(text,'प्राप्ति की पुष्टि','రసీదు నిర్ధారించారు')
+})[text] ?? text,'badge');
 const offer = (type,fields,summary) => review({type,worker:worker(),...fields},summary);
 function agreement(row) {
   const rate=money(row.rate), overtime=money(row.overtimeRate), period=row.regularMinutes/60;
@@ -76,9 +85,20 @@ function agreement(row) {
 function describe(a) {
   const name=person(a.worker);
   if(a.type==='batch') return a.actions.map(describe).join('\n');
+  const waiting=tr('The other party will review this submission.','दूसरा पक्ष इस प्रविष्टि की समीक्षा करेगा।','అవతలి పక్షం ఈ నమోదును సమీక్షిస్తుంది.');
+  const paymentLabel=id=>{const p=state.payments.find(x=>x.id===id);return p?paymentCaption(p):'';};
+  if(a.type==='claimReview') return [a.reply==='accept'?tr('Accept reported hours','बताए गए घंटे स्वीकार करें','నివేదించిన గంటలు అంగీకరించండి'):a.reply==='correct'?tr('Request corrected hours','घंटों में सुधार माँगें','గంటల సవరణ కోరండి'):tr('Reject the hours','घंटे अस्वीकार करें','గంటలు తిరస్కరించండి'),a.date,hours(a.minutes),tr('Break','ब्रेक','విరామం')+' '+hours(a.breakMinutes),a.note].filter(Boolean).join(' · ');
+  if(a.type==='reviewReceipt' || a.type==='linkKnownReceipt') return [a.reply==='reject'?'Reject receipt':a.reply==='correct'?'Request a receipt correction':a.paymentId==='new'?tr('Confirm a separate payment for this receipt','इस रसीद के लिए अलग भुगतान की पुष्टि करें','ఈ రసీదు కోసం వేరు చెల్లింపును నిర్ధారించండి'):tr('Link receipt to existing payment','रसीद को मौजूदा भुगतान से जोड़ें','రసీదును ఉన్న చెల్లింపుకు జోడించండి'),money(a.amount),a.date,a.paymentId!=='new' && paymentLabel(a.paymentId),a.note].filter(Boolean).join(' · ');
+  if(a.type==='paymentReply') return [tr('Report receiving','मिली राशि दर्ज करें','అందుకున్న మొత్తాన్ని నమోదు చేయండి'),money(a.received),paymentLabel(a.id)].join(' · ');
+  if(a.type==='raiseDispute'||a.type==='disputeReview') return [a.type==='raiseDispute'?'Share this dispute with your contractor':a.reply+' shared dispute',a.category,a.note,a.target && targetCaption(a.target),a.adjustment && (a.target.type==='payment'?money(a.adjustment.amount):hours(a.adjustment.minutes)+' including '+hours(a.adjustment.breakMinutes)+' break')].filter(Boolean).join(' · ');
+  if(a.type==='reviseClaim')return 'Submit revised hours for review · '+a.date+' · '+hours(a.minutes)+' including '+hours(a.breakMinutes)+' break';
+  if(a.type==='revisePayment'||a.type==='reviseReceipt')return 'Submit corrected details for review · '+[a.date,money(a.amount),a.kind,a.method].filter(Boolean).join(' · ');
+  if(a.type==='paymentFeedback')return a.reply+' · '+paymentLabel(a.id)+' · '+a.note;
+  if(a.type==='financialReport' && a.paymentId) return [tr('Link receipt to this acknowledged payment','इस पुष्टि किए गए भुगतान से रसीद जोड़ें','ఈ నిర్ధారిత చెల్లింపుకు రసీదును జోడించండి'),paymentLabel(a.paymentId)].join(' · ');
+  if(a.type==='pay' && a.separateFrom?.length)return 'Declare a separate payment in addition to the existing receipt · '+money(a.amount)+' · '+a.date+' · '+a.method+' · '+a.kind;
   if(a.type==='financialReport'){
     const meaning={owed:tr('owed','बकाया','బాకీ'),earned:tr('earnings claimed','बताई गई कमाई','తెలిపిన సంపాదన'),promised:tr('promised','वादा','హామీ'),received:tr('receipt reported','मिली राशि','అందిన మొత్తం')}[a.meaning];
-    return [name,a.date,meaning,money(a.amount),a.kind==='advance'?tr('advance','अग्रिम','అడ్వాన్స్'):''].join(' ');
+    return [name,a.date,meaning,money(a.amount),a.kind==='advance'?tr('advance','अग्रिम','అడ్వాన్స్'):'',a.meaning==='received'?waiting:''].join(' ');
   }
   if (locale()!=='en-IN') {
     const hi=locale()==='hi-IN';
@@ -165,7 +185,7 @@ function fields(title, specs, onSubmit) {
   const details=node('details');
   const form=node('form',undefined,'fields');
   details.append(node('summary',title),form);
-  for (const [name,label,type,value] of specs) {
+  for (const [name,label,type,value,optional] of specs) {
     const wrapper=node('label',label);
     const input=node(Array.isArray(type)?'select':'input');
     if (Array.isArray(type)) for (const option of type) {
@@ -178,7 +198,7 @@ function fields(title, specs, onSubmit) {
     }
     input.name=name;
     if (value!==undefined) input.value=value;
-    input.required=true;
+    input.required=!optional;
     wrapper.append(input);
     form.append(wrapper);
   }
@@ -189,6 +209,83 @@ function fields(title, specs, onSubmit) {
 const dateField = () => ['date','Date','date',state.today];
 const claimFields = () => [['minutes','Hours including breaks','number',8],['breakMinutes','Break minutes','number',0]];
 const hoursInput = values => ({...values,minutes:Math.round(Number(values.minutes)*60),breakMinutes:Number(values.breakMinutes)});
+const returned = row => ['Rejected','Correction requested'].includes(row.status);
+const versionOf = row => row.versionNumber ?? 0;
+function paymentCaption(p){
+  const kind=p.kind==='advance'?tr('advance','अग्रिम','అడ్వాన్స్'):tr('settlement','मज़दूरी भुगतान','కూలి చెల్లింపు');
+  return [p.date,money(p.amount),kind,p.method==='Cash'?tr('Cash','नकद','నగదు'):p.method==='Unspecified'?'':p.method,p.reference,'#'+p.id.slice(0,8)].filter(Boolean).join(' · ');
+}
+const collections={attendance:'records',payment:'payments',agreement:'agreements',overtime:'overtime'};
+function targetCaption(target){
+  const r=state[collections[target.type]].find(x=>x.id===target.id);
+  if(!r)return 'Record unavailable';
+  return target.type==='payment'?paymentCaption(r):[target.type,r.date ?? r.effective,r.version?'v'+r.version:'','#'+r.id.slice(0,8)].filter(Boolean).join(' · ');
+}
+function responseForms(container,type,data){
+  for(const [reply,title] of [['reject','Reject'],['correct','Request correction']])
+    container.append(fields(title,[['note','Explain your response','text']],a=>offer(type,{...data,...a,reply})));
+}
+function displayHistory(item,row){
+  for(const e of row.history ?? []) {
+    const prior=e.previous?.minutes!==undefined?'previous '+hours(e.previous.minutes)+' including '+hours(e.previous.breakMinutes)+' break':e.amount!==undefined?money(e.amount)+' on '+e.date:'';
+    item.append(node('p',[e.role,e.action,e.note,prior].filter(Boolean).join(' · ')));
+  }
+}
+function disputeForm(title,issue){
+  const targets=[['general','General work issue']];
+  for(const [type,key] of Object.entries(collections)) for(const row of selected(state[key]))
+    targets.push([type+'/'+row.id,targetCaption({type,id:row.id})]);
+  const form=fields(title,[...(!issue?[['category','Issue',['Incorrect working hours','Incorrect wages','Missing payment','Partial payment','Overtime disagreement','Work agreement disagreement','Other']]]:[]),
+    ['record','Relevant record',targets,issue?.proposal.target?[issue.proposal.target.type,issue.proposal.target.id].join('/'):'general'],
+    ['note','Reason and proposed resolution (visible to both parties)','text'],
+    ['change','Effect on the linked record',[['none','Discussion only'],['attendance','Set agreed working hours'],['payment','Set agreed amount received']]],
+    ['amount','Proposed rupees received','number','',true],['minutes','Proposed hours including breaks','number','',true],['breakMinutes','Proposed break minutes','number',0,true]],values=>{
+    const [type,id]=values.record.split('/');
+    const target=id?{type,id}:null;
+    if(values.change!=='none' && (values.change!==type || (type==='payment'?!values.amount:!values.minutes)))return show('Select the corresponding record and enter the proposed amount or duration.');
+    const adjustment=values.change==='none'?null:type==='payment'?{amount:Math.round(values.amount*100)}:{minutes:Math.round(values.minutes*60),breakMinutes:Number(values.breakMinutes)};
+    offer(issue?'disputeReview':'raiseDispute',{...(issue?{id:issue.id,version:versionOf(issue),reply:'propose'}:{category:values.category}),target,adjustment,note:values.note});
+  });
+  const effect=form.querySelector('[name=change]');
+  const toggle=()=>{for(const [key,type] of [['amount','payment'],['minutes','attendance'],['breakMinutes','attendance']])form.querySelector('[name='+key+']').parentElement.hidden=effect.value!==type;};
+  effect.onchange=toggle;toggle();
+  return form;
+}
+function sharedIssues(container,isWorker){
+  if(isWorker)container.append(node('p','A shared dispute is visible to your contractor. Use Private concern for a note only you can read.'),disputeForm('Raise dispute'));
+  for(const issue of selected(state.sharedDisputes)){
+    const item=node('article'),p=issue.proposal;
+    const terms=[p.target?targetCaption(p.target):'General work issue',p.adjustment?(p.target.type==='payment'?money(p.adjustment.amount)+' agreed receipt':hours(p.adjustment.minutes)+' including '+hours(p.adjustment.breakMinutes)+' break'):'Discussion only'].join(' · ');
+    item.append(node('h3',issue.category),mark(issue.status),node('p',person(issue.worker)+' · '+issue.date+' · '+issue.reason),node('p','Proposal · '+p.note+' · '+terms));
+    displayHistory(item,issue);
+    if(issue.by!==role() && issue.status!=='Resolved'){
+      const data={id:issue.id,version:versionOf(issue)};
+      if(!returned(issue))item.append(button('Accept resolution',()=>offer('disputeReview',{...data,reply:'accept'},'Accept this shared resolution? '+p.note+' · '+terms)));
+      item.append(disputeForm('Propose an alternative',issue));
+      if(!returned(issue)) responseForms(item,'disputeReview',data);
+    }
+    container.append(item);
+  }
+}
+function receiptItem(r,isWorker){
+  const item=node('article');
+  const base={id:r.id,version:versionOf(r),date:r.date,amount:r.amount};
+  item.append(node('h3','Worker receipt · '+money(r.amount)),mark(r.status),node('p',[r.date,r.kind,r.reference].filter(Boolean).join(' · ')));
+  displayHistory(item,r);
+  if(r.paymentId)item.append(node('p','Linked payment · '+paymentCaption(state.payments.find(p=>p.id===r.paymentId))));
+  else {
+    const candidates=state.payments.filter(p=>r.candidates.includes(p.id));
+    const acknowledged=candidates.filter(p=>(p.resolution?.status==='Mutually resolved'?p.resolution.amount:p.received===p.amount?p.received:null)===r.amount);
+    for(const p of acknowledged)item.append(button('Link existing acknowledgment · '+paymentCaption(p),()=>offer('linkKnownReceipt',{...base,paymentId:p.id,paymentVersion:versionOf(p)})));
+    if(!isWorker && !returned(r)){
+      const options=[...(candidates.length?[['','Choose a transaction']]:[]),...acknowledged.map(p=>[p.id,'Already acknowledged · '+paymentCaption(p)]),...candidates.filter(p=>p.received===null && p.amount===r.amount && !returned(p)).map(p=>[p.id,paymentCaption(p)]),['new','A separate payment for this receipt']];
+      item.append(fields('Confirm payment made',[['paymentId','Identify the transaction',options]],a=>offer('reviewReceipt',{...base,...a,reply:'accept',candidates:r.candidates,paymentVersion:versionOf(candidates.find(p=>p.id===a.paymentId) ?? {})})));
+      if(candidates.length)item.append(node('p','Check the transaction before confirming a separate payment. For a different amount, request a correction.'));
+      responseForms(item,'reviewReceipt',base);
+    } else if(isWorker && returned(r))item.append(fields('Correct receipt',[['date','Date','date',r.date],['amount','Amount in rupees','number',r.amount/100],['kind','Type',['settlement','advance'],r.kind],['reference','Transaction reference (optional)','text',r.reference ?? '',true],['method','Method',['Unspecified','Cash','UPI'],r.method ?? 'Unspecified']],a=>offer('reviseReceipt',{...base,...a,amount:Math.round(a.amount*100)})));
+  }
+  return item;
+}
 function card(id,title) {
   const section=node('section',undefined,'card');
   section.id=id;
@@ -253,10 +350,22 @@ function render() {
     const item=node('article');
     item.append(node('h3',row.date),mark(row.status));
     for (const [side,claim] of Object.entries(row.claims)) item.append(node('p',`${side} · ${hours(claim.minutes-claim.breakMinutes)} net · ${hours(claim.breakMinutes)} break`));
+    const own=row.claims[role()],claim=Object.values(row.claims)[0];
+    const data={id:row.id,date:row.date,version:versionOf(row),minutes:claim.minutes,breakMinutes:claim.breakMinutes};
+    displayHistory(item,row);
+    if(!row.comparison && !row.resolution){
+      if(!own){
+        if(!returned(row)){
+          item.append(button(tr('Accept hours','घंटे स्वीकार करें','పని గంటలను అంగీకరించండి'),()=>offer('claimReview',{...data,reply:'accept'})));
+          responseForms(item,'claimReview',data);
+        }
+        item.append(fields('Report independent duration',claimFields(),a=>offer('claim',{date:row.date,...hoursInput(a)})));
+      }else if(returned(row))item.append(fields('Correct reported hours',claimFields(),a=>offer('reviseClaim',{...data,...hoursInput(a)})));
+    }
     work.append(item);
   }
   const disputes=card('disputes','Disputes');
-  if(!selected(state.records).some(x=>x.comparison?.mismatch) && !selected(state.payments).some(x=>x.received!==null && x.received!==x.amount)) disputes.append(node('p','No discrepancies recorded.'));
+  if(!selected(state.sharedDisputes).length && !selected(state.records).some(x=>x.comparison?.mismatch) && !selected(state.payments).some(x=>x.received!==null && x.received!==x.amount)) disputes.append(node('p','No discrepancies recorded.'));
   for (const row of selected(state.records).filter(x=>x.comparison?.mismatch)) {
     const item=node('article');
     const c=row.comparison;
@@ -280,18 +389,23 @@ function render() {
   }
   for (const row of selected(state.payments).filter(x=>x.received!==null && x.received!==x.amount && x.resolution?.status!=='Mutually resolved'))
     disputes.append(node('p',`Payment discrepancy · ${row.date} · ${money(Math.abs(row.amount-row.received))}`));
+  sharedIssues(disputes,isWorker);
   if (isWorker) {
     disputes.append(fields('Private concern',[['note','Concern visible in worker view','text']],a=>offer('concern',a)));
     for (const concern of selected(state.concerns)) disputes.append(node('p','Private · '+concern.note));
   }
   const payments=card('payments','Payments and advances');
   if(!selected(state.payments).length) payments.append(node('p','No payments or advances declared yet.'));
-  for(const report of selected(state.reports)) payments.append(node('p',report.role+' · '+describe({...report,type:'financialReport'})+' · Independent statement'));
-  if (!isWorker) payments.append(fields('Record a payment',[dateField(),['amount','Amount in rupees','number'],['method','Method',['Cash','UPI']],['kind','Type',['settlement','advance']]],a=>offer('pay',{...a,amount:Math.round(a.amount*100)})));
+  for(const report of selected(state.reports)) payments.append(report.meaning==='received'?receiptItem(report,isWorker):node('p',report.role+' · '+describe({...report,type:'financialReport'})+' · Independent statement'));
+  if (!isWorker) payments.append(fields('Record a payment',[dateField(),['amount','Amount in rupees','number'],['method','Method',['Cash','UPI']],['kind','Type',['settlement','advance']],['reference','Transaction reference (optional)','text','',true]],a=>{
+    const amount=Math.round(a.amount*100);
+    const separateFrom=selected(state.reports).filter(r=>r.meaning==='received' && !r.paymentId && r.amount===amount && r.date===a.date && r.kind===a.kind && (!a.reference || !r.reference || a.reference===r.reference)).map(r=>r.id);
+    offer('pay',{...a,amount,separateFrom});
+  }));
   for (const row of selected(state.payments).slice().reverse()) {
     const item=node('article');
-    const status=row.resolution?.status ?? (row.received===null?'Pending acknowledgment':row.received===row.amount?'Acknowledged':'Disputed');
-    item.append(node('h3',`${money(row.amount)} · ${row.kind}`),mark(status),node('p',row.date+' · '+row.method));
+    const status=row.resolution?.status ?? row.status ?? (row.received===null?'Awaiting worker response':row.received===row.amount?'Acknowledged':'Disputed');
+    item.append(node('h3',`${money(row.amount)} · ${row.kind}`),mark(status),node('p',paymentCaption(row)));
     if (row.received!==null) item.append(node('p','Worker reported receiving '+money(row.received)));
     if (row.resolution) {
       item.append(node('p','Corrected receipt '+money(row.resolution.amount)+' · proposed by '+row.resolution.by));
@@ -303,9 +417,16 @@ function render() {
     }
     if (row.received!==null && row.resolution?.status!=='Mutually resolved')
       item.append(fields('Propose a payment correction',[['amount','Corrected amount in rupees','number',row.received/100]],a=>offer('paymentCorrection',{id:row.id,amount:Math.round(a.amount*100)})));
-    if (isWorker && row.received===null) item.append(fields('Report receipt',[['received','Rupees received','number',row.amount/100]],a=>offer('paymentReply',{id:row.id,received:Math.round(a.received*100)})));
+    if (isWorker && row.received===null && !returned(row)) item.append(fields('Report receipt',[['received','Rupees received','number',row.amount/100]],a=>offer('paymentReply',{id:row.id,version:versionOf(row),received:Math.round(a.received*100)})));
+    if(row.received===null){
+      const data={id:row.id,version:versionOf(row)};
+      if(isWorker && !returned(row))responseForms(item,'paymentFeedback',data);
+      else if(!isWorker && returned(row))item.append(fields('Correct payment declaration',[['date','Date','date',row.date],['amount','Rupees','number',row.amount/100],['kind','Type',['settlement','advance'],row.kind],['method','Method',['Cash','UPI','Unspecified'],row.method]],a=>offer('revisePayment',{...data,...a,amount:Math.round(a.amount*100)})));
+    }
+    displayHistory(item,row);
     payments.append(item);
   }
+  if(isWorker)payments.append(fields('Report a separate receipt',[dateField(),['amount','Rupees received','number'],['kind','Type',['settlement','advance']],['method','Method',['Unspecified','Cash','UPI']],['reference','Transaction reference (optional)','text','',true]],a=>offer('financialReport',{...a,amount:Math.round(a.amount*100),meaning:'received'})));
   const overtime=card('overtime','Overtime requests');
   if (isWorker) overtime.append(fields('Request overtime',[dateField(),['minutes','Extra hours','number',2]],a=>offer('overtime',{date:a.date,minutes:Math.round(a.minutes*60)})));
   for (const row of selected(state.overtime)) {
@@ -397,12 +518,15 @@ async function command(text) {
       await api(real?'/api/work/preview':'/api/preview',{relationship:scope,role:side,key:crypto.randomUUID(),action:a});
       if(scope!==relationship() || identity!==worker() || side!==role())return;
       const rows=a.actions ?? [a];
-      const summary=rows.map(part=>[person(part.worker),siteName(state.people.find(p=>p.id===part.worker)?.site),part.date ?? state.today,describe(part)].join(' · ')).join('\n')+'\n'+voiceCopy().confirm;
+      const approval=rows.some(p=>p.type==='claim' || p.type==='pay' || p.type==='financialReport' && p.meaning==='received' && !p.paymentId)?tr('The counterparty must review the submitted record.','प्रविष्टि की समीक्षा दूसरे पक्ष को करनी होगी।','నమోదును అవతలి పక్షం సమీక్షించాలి.')+'\n':'';
+      const summary=rows.map(part=>[person(part.worker),siteName(state.people.find(p=>p.id===part.worker)?.site),part.date ?? state.today,describe(part)].join(' · ')).join('\n')+'\n'+approval+voiceCopy().confirm;
       review(a,summary,true);
     } catch(error){show(localizedError(error.message),true);}
     finally{processing=false;}
   }
   else if (result.query) show(respond(result),true);
+  else if(/(?:payment|receipt).*Payments|existing payment|Identify the payment/.test(result.error ?? ''))show(tr(result.error,'भुगतान सूची में सही लेनदेन चुनें या अलग रसीद दर्ज करें।','చెల్లింపుల జాబితాలో సరైన లావాదేవీ ఎంచుకోండి లేదా వేరే రసీదు నమోదు చేయండి.'),true);
+  else if(/attendance claim in Work hours/.test(result.error ?? ''))show(tr(result.error,'काम के घंटे खोलें और तारीख वाली प्रविष्टि चुनें।','పని గంటల్లో తేదీ ఉన్న నమోదును ఎంచుకోండి.'),true);
   else show(tr(result.error ?? 'There is no previous response to repeat.','कृपया घंटे, राशि और यह बताएं कि पैसा मिला, दिया या बकाया है।','గంటలు, మొత్తం, డబ్బు అందిందా, ఇచ్చారా లేదా బాకీ ఉందా చెప్పండి.'),true);
 }
 $('voice-form').addEventListener('submit',event=>{event.preventDefault();command($('transcript').value);});
