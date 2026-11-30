@@ -123,6 +123,11 @@ export function accountRoutes(db) {
       return reply(200,{ok:true});
     }
     requireThat(user,'Sign in to continue.',401);
+    if(path==='/api/work/language' && req.method==='POST'){
+      requireThat(languages.includes(body?.locale),'Choose a supported language.');
+      db.prepare('UPDATE accounts SET locale=? WHERE id=?').run(body.locale,user.id);
+      return reply(200,{ok:true});
+    }
     if (path==='/api/work' && req.method==='GET')
       return reply(200,{user:publicUser(user),relationships:listRelationships.all(user.id,user.id)});
     if (path==='/api/work/invite' && req.method==='POST') {
@@ -165,10 +170,10 @@ export function accountRoutes(db) {
       }
       return reply(200,state);
     }
-    if (path==='/api/work/action' && req.method==='POST') {
+    if (['/api/work/action','/api/work/preview'].includes(path) && req.method==='POST') {
       const {key,action,confirmed}=body ?? {};
       requireThat(typeof body?.relationship==='string' && typeof key==='string' && /^[a-f0-9-]{36}$/.test(key) &&
-        typeof action?.type==='string' && confirmed===true,'Review and explicitly confirm the action.');
+        typeof action?.type==='string' && (path.endsWith('/preview') || confirmed===true),'Review and explicitly confirm the action.');
       requireThat(!['reset','site','person','group'].includes(action.type),'This action is available in the fictional demo only.',403);
       transaction(()=>{
         const row=relationship(body.relationship,user);
@@ -181,6 +186,7 @@ export function accountRoutes(db) {
         }
         const state=JSON.parse(row.state);
         mutate(state,user.role,action);
+        if(path.endsWith('/preview')) return;
         db.prepare('UPDATE relationships SET state=? WHERE id=?').run(JSON.stringify(state),row.id);
         db.prepare('INSERT INTO work_actions VALUES (?,?,?,?)').run(user.id,row.id,key,digest);
       });

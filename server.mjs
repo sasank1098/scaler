@@ -28,6 +28,7 @@ export function createApp(directory = process.env.DATA_DIR || './data') {
     CREATE INDEX IF NOT EXISTS sessions_touched ON sessions(touched);
   `);
   const account = accountRoutes(db);
+  const sessionOwner=db.prepare('SELECT account FROM account_sessions WHERE token=? AND expires>?');
   const select = db.prepare('SELECT state FROM sessions WHERE id=?');
   const insert = db.prepare('INSERT INTO sessions VALUES (?,?,?)');
   const update = db.prepare('UPDATE sessions SET state=?, touched=? WHERE id=?');
@@ -56,8 +57,11 @@ export function createApp(directory = process.env.DATA_DIR || './data') {
         return reply(200,{status:'ok'});
       }
       const real = url.pathname.startsWith('/api/auth/') || url.pathname==='/api/work' || url.pathname.startsWith('/api/work/');
-      requireThat(real || ['/api/state','/api/action','/api/statement'].includes(url.pathname),'Page unavailable.',404);
-      const address = req.socket.remoteAddress;
+      requireThat(real || ['/api/state','/api/action','/api/preview','/api/statement'].includes(url.pathname),'Page unavailable.',404);
+      // Tunnel clients share a socket peer. Authenticate the cookie before assigning an account quota.
+      const authToken=/(?:^|;\s*)sva=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
+      const owner=authToken && sessionOwner.get(createHash('sha256').update(authToken).digest('hex'),Math.floor(Date.now()/1000));
+      const address = owner ? 'account:'+owner.account : req.socket.remoteAddress;
       const bucket = Math.floor(Date.now() / 60000);
       const rate = limits.get(address);
       if (!rate || rate.bucket !== bucket) {
@@ -100,6 +104,12 @@ export function createApp(directory = process.env.DATA_DIR || './data') {
         const worker = url.searchParams.get('worker') ?? 'raju';
         requireThat(role === 'worker' || role === 'contractor','Choose a demo role.');
         return reply(200,view(JSON.parse(saved.state),role,worker));
+      }
+      if(url.pathname==='/api/preview' && req.method==='POST'){
+        requireThat(saved,'Open the demo first.',401);
+        requireThat(body?.action && typeof body.action.type==='string','Choose a supported action.');
+        mutate(JSON.parse(saved.state),body.role,body.action);
+        return reply(200,{ok:true});
       }
       requireThat(url.pathname === '/api/action' && req.method === 'POST','Method not allowed.',405);
       requireThat(saved,'Open the demo before submitting actions.',401);

@@ -7,6 +7,8 @@ button,input,select{font:inherit;border:1px solid var(--line);border-radius:8px;
 @media(max-width:900px){body{grid-template-columns:170px minmax(0,1fr)}main{padding:0 20px 32px}aside{padding:24px 12px}.top{flex-wrap:wrap;padding:10px 0}}
 @media(max-width:640px){body{display:block}aside{position:static;height:auto;gap:12px;padding:12px}nav{display:flex;overflow:auto;white-space:nowrap}nav a{font-size:12px;padding:8px}.sidebar-foot{display:flex;align-items:center;justify-content:space-between}.sidebar-foot button{min-height:34px}.top>p{display:none}main{padding:0 12px 25px}#content{grid-template-columns:1fr}.voice{padding:20px 14px}.voice #mic{width:52px;height:52px}.metric{padding:9px}.metric strong{font-size:22px}}
 [hidden]{display:none!important}
+button:disabled{opacity:.45;cursor:not-allowed;background:#e4e9e5;border-color:#cbd4cd}
+#summary{white-space:pre-line}
 .button-link{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:8px;padding:9px 12px;min-height:44px;font-weight:650;background:white}
 .button-link.primary{background:var(--green);border-color:var(--green);color:white}
 .landing{display:block;background:#f3f6f3}

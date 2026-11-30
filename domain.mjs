@@ -70,6 +70,15 @@ const workClaim = ({minutes, breakMinutes}) => {
   requireThat(integer(minutes, 0, 1440) && integer(breakMinutes, 0, minutes), 'Enter valid working and break minutes.');
   return { minutes, breakMinutes, at:now() };
 };
+const steps = {none:['in'], in:['break','out'], break:['resume'], resume:['break','out'], out:[]};
+function attendance(s,worker,date) {
+  const events=s.clocks.filter(x=>x.worker===worker && x.date===date);
+  const phase=events.at(-1)?.event ?? 'none';
+  let breakMs=0;
+  for(let i=0;i<events.length;i++) if(events[i].event==='break')
+    breakMs+=(events[i+1] ? Date.parse(events[i+1].at) : Date.now())-Date.parse(events[i].at);
+  return {phase,allowed:steps[phase],checkIn:events[0]?.at,checkOut:phase==='out'?events.at(-1).at:null,breakMinutes:Math.floor(breakMs/60000)};
+}
 export function mutate(s, role, a) {
   const worker = s.people.find(p => p.id === a.worker);
   const workerActions = ['agreementReply','clock','overtime','paymentReply','concern'];
@@ -91,6 +100,21 @@ export function mutate(s, role, a) {
     return row;
   };
   switch (a.type) {
+    case 'batch': {
+      requireThat(Array.isArray(a.actions) && a.actions.length>=1 && a.actions.length<=6,'Review up to six actions together.');
+      for(const [index,part] of a.actions.entries()){
+        requireThat(part?.worker===worker.id && ['claim','pay','paymentReply','financialReport'].includes(part.type),'Invalid combined action.');
+        try { mutate(s,role,part); }
+        catch(error){error.message='Item '+(index+1)+': '+error.message;throw error;}
+      }
+      return;
+    }
+    case 'financialReport': {
+      requireThat(integer(a.amount,1,100000000) && date<=today() && ['earned','owed','promised','received'].includes(a.meaning) &&
+        (a.meaning!=='received'||role==='worker') && ['advance','settlement'].includes(a.kind),'Check the reported amount and meaning.');
+      (s.reports ??=[]).push({id:id(),worker:worker.id,role,date,amount:a.amount,meaning:a.meaning,kind:a.kind,at:now()});
+      break;
+    }
     case 'site':
       requireThat(label(a.name) && label(a.contractor), 'Enter the fictional site and contractor names.');
       s.sites.push({ id:id(), name:a.name.trim(), contractor:a.contractor.trim() });
@@ -119,10 +143,8 @@ export function mutate(s, role, a) {
     case 'clock': {
       requireThat(date === today(), 'Timestamped attendance applies to today.');
       const clock = s.clocks.filter(x => x.worker === worker.id && x.date === date);
-      const previous = clock.at(-1);
-      const allowed = {none:['in'], in:['break','out'], break:['resume'], resume:['break','out'], out:[]};
-      requireThat(allowed[previous?.event ?? 'none'].includes(a.event), 'That attendance step is out of order.');
-      if (a.event === 'out') {
+      requireThat(steps[clock.at(-1)?.event ?? 'none'].includes(a.event), 'That attendance step is out of order.');
+      if (a.event === 'out' && active() && !s.records.find(x=>x.worker===worker.id && x.date===date)?.claims.worker) {
         const elapsed = Math.floor((Date.now() - Date.parse(clock[0].at)) / 60000);
         const breaks = clock.reduce((total, x, i) => x.event === 'resume' ? total + Date.parse(x.at) - Date.parse(clock[i-1].at) : total, 0);
         mutate(s, role, { type:'claim', worker:worker.id, date, minutes:elapsed, breakMinutes:Math.floor(breaks / 60000) });
@@ -184,7 +206,7 @@ export function mutate(s, role, a) {
       break;
     }
     case 'pay':
-      requireThat(integer(a.amount,1,100000000) && ['Cash','UPI'].includes(a.method) && ['advance','settlement'].includes(a.kind) && date <= today(), 'Check payment amount, date, method and type.');
+      requireThat(integer(a.amount,1,100000000) && ['Cash','UPI','Unspecified'].includes(a.method) && ['advance','settlement'].includes(a.kind) && date <= today(), 'Check payment amount, date, method and type.');
       s.payments.push({ id:id(), worker:worker.id, date, amount:a.amount, received:null, kind:a.kind, method:a.method, at:now() });
       break;
     case 'paymentReply': {
@@ -228,7 +250,7 @@ export function view(s, role, worker) {
   );
   const profiles = s.people.filter(p => role === 'contractor' || p.id === worker);
   return {
-    ...s, today:date,
+    ...s, today:date, reports:relevant(s.reports ?? []), attendance:Object.fromEntries(profiles.map(p=>[p.id,attendance(s,p.id,date)])),
     agreements:relevant(s.agreements),
     records:relevant(s.records).map(row => ({ ...row, comparison:compare(row) })),
     payments:relevant(s.payments), clocks:relevant(s.clocks), overtime:relevant(s.overtime),

@@ -49,7 +49,7 @@ try {
   await evaluate("document.querySelector('#role').value='contractor'; document.querySelector('#role').dispatchEvent(new Event('change')); true");
   await until(()=>evaluate("document.querySelector('#greeting').textContent==='Contractor dashboard'"),'Role switch did not render.');
   await evaluate("document.querySelector('#transcript').value='I paid Raju 300 rupees through UPI for wages today'; document.querySelector('#voice-form').requestSubmit(); true");
-  assert.equal(await evaluate("document.querySelector('#review').open && document.querySelector('#summary').textContent.includes('₹300')"),true);
+  await until(()=>evaluate("document.querySelector('#review').open && document.querySelector('#summary').textContent.includes('₹300')"),'Payment preview did not open.');
   assert.equal(await evaluate("document.querySelector('#payments').textContent.includes('Pending acknowledgment')"),false);
   await evaluate("document.querySelector('#review button[value=confirm]').click(); true");
   await until(()=>evaluate("document.querySelector('#payments').textContent.includes('Pending acknowledgment')"),'Confirmed payment did not render.');

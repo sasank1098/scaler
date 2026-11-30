@@ -1,4 +1,4 @@
-import { intent, speak } from './voice.mjs';
+import { intent, speak, captureFinal } from './voice.mjs';
 const $ = id => document.getElementById(id);
 const real=location.pathname==='/workspace';
 const relationship=()=>$('relationship').value;
@@ -9,6 +9,13 @@ const currency = new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',
 const money = value => currency.format(value/100);
 const hours = minutes => new Intl.NumberFormat('en-IN',{maximumFractionDigits:2}).format(minutes/60) + ' h';
 let state, account, pending, lastSpoken='', loading=0, saving=false;
+let processing=false, voiceReview=false, recognition=null, spokenGeneration=0, speaking=false;
+const tr=(en,hi,te)=>locale()==='hi-IN'?hi:locale()==='te-IN'?te:en;
+function stopMic(){
+  const mic=recognition;
+  recognition=null;
+  if(mic){mic.onresult=mic.onerror=mic.onstart=mic.onend=null;mic.abort();for(const id of ['mic','voice-confirm'])$(id).setAttribute('aria-pressed','false');}
+}
 const voiceText={
   'en-IN':{title:'What would you like to do?',worker:'Try “How much money is pending?”',contractor:'Try “Worked eight hours today.”',input:'Or type a command…',send:'Send',listen:'Listening…',confirm:'Say confirm or cancel.',unavailable:'Microphone recognition is unavailable.',voice:'A matching voice is unavailable.',notice:'Your browser may send audio to its speech provider. ShramVaani does not store recordings.'},
   'hi-IN':{title:'आप क्या करना चाहते हैं?',worker:'कहें “कितना बकाया है?”',contractor:'कहें “आज आठ घंटे काम किया।”',input:'या लिखकर भेजें…',send:'भेजें',listen:'सुन रहे हैं…',confirm:'हाँ या नहीं कहें।',unavailable:'माइक्रोफ़ोन से पहचान उपलब्ध नहीं है।',voice:'इस भाषा की आवाज़ उपलब्ध नहीं है।',notice:'ब्राउज़र आवाज़ को अपनी पहचान सेवा तक भेज सकता है। श्रमवाणी रिकॉर्डिंग नहीं रखता।'},
@@ -45,8 +52,14 @@ const button=(text,handler) => {
 const show = (text, read=false) => {
   $('message').textContent=text;
   if (read) {
+    stopMic();
+    const generation=++spokenGeneration;
+    speaking=true;
     lastSpoken=text;
-    if (!speak(text,locale())) $('message').textContent += ' · '+voiceCopy().voice;
+    if (!speak(text,locale(),()=>{if(generation===spokenGeneration)speaking=false;})){
+      speaking=false;
+      $('message').textContent += ' · '+voiceCopy().voice;
+    }
   }
 };
 const person = id => state.people.find(x=>x.id===id)?.name ?? id;
@@ -62,14 +75,28 @@ function agreement(row) {
 }
 function describe(a) {
   const name=person(a.worker);
+  if(a.type==='batch') return a.actions.map(describe).join('\n');
+  if(a.type==='financialReport'){
+    const meaning={owed:tr('owed','बकाया','బాకీ'),earned:tr('earnings claimed','बताई गई कमाई','తెలిపిన సంపాదన'),promised:tr('promised','वादा','హామీ'),received:tr('receipt reported','मिली राशि','అందిన మొత్తం')}[a.meaning];
+    return [name,a.date,meaning,money(a.amount),a.kind==='advance'?tr('advance','अग्रिम','అడ్వాన్స్'):''].join(' ');
+  }
   if (locale()!=='en-IN') {
     const hi=locale()==='hi-IN';
     if(a.type==='propose') return agreement(a);
     if(a.type==='claim') return hi?`${name} के लिए ${a.minutes} मिनट काम और ${a.breakMinutes} मिनट का ब्रेक दर्ज करें?`:`${name} కోసం ${a.minutes} నిమిషాల పని, ${a.breakMinutes} నిమిషాల విరామం నమోదు చేయాలా?`;
     if(a.type==='paymentReply') return hi?`${money(a.received)} मिले, इसकी पुष्टि करें?`:`${money(a.received)} అందినట్లు నిర్ధారించాలా?`;
-    if(a.type==='pay') return hi?`${name} का ${money(a.amount)} ${a.kind==='advance'?'अग्रिम':'मज़दूरी भुगतान'} ${a.method} से दर्ज करें?`:`${name} కోసం ${money(a.amount)} ${a.kind==='advance'?'ముందస్తు':'కూలి చెల్లింపు'} ${a.method} ద్వారా నమోదు చేయాలా?`;
+    if(a.type==='pay'){
+      const method=a.method==='Unspecified'?tr('Unspecified','तरीका नहीं बताया','విధానం తెలపలేదు'):a.method==='Cash'?tr('Cash','नकद','నగదు'):a.method;
+      return hi?`${name} का ${money(a.amount)} ${a.kind==='advance'?'अग्रिम':'मज़दूरी भुगतान'} दर्ज करें? ${method}।`:`${name} కోసం ${money(a.amount)} ${a.kind==='advance'?'ముందస్తు':'కూలి చెల్లింపు'} నమోదు చేయాలా? ${method}.`;
+    }
     if(a.type==='agreementReply') return hi?`समझौता ${a.reply==='accept'?'स्वीकार':a.reply==='reject'?'अस्वीकार':'सुधार के लिए भेजें'} करें?`:`ఒప్పందాన్ని ${a.reply==='accept'?'అంగీకరించాలా':a.reply==='reject'?'తిరస్కరించాలా':'సవరణకు పంపాలా'}?`;
     if(a.type==='clock') return (hi?{in:'काम शुरू करें?',out:'काम समाप्त करें?',break:'ब्रेक शुरू करें?',resume:'ब्रेक खत्म करें?'}:{in:'పని మొదలు పెట్టాలా?',out:'పని ముగించాలా?',break:'విరామం ప్రారంభించాలా?',resume:'విరామం ముగించాలా?'})[a.event];
+    if(a.type==='resolution')return tr('',`${a.minutes} मिनट और ${a.breakMinutes} मिनट ब्रेक का समाधान प्रस्तावित करें?`,`${a.minutes} నిమిషాలు, ${a.breakMinutes} నిమిషాల విరామంతో పరిష్కారం ప్రతిపాదించాలా?`);
+    if(a.type==='resolutionReply') return a.reply==='accept'?tr('','समाधान स्वीकार करें?','పరిష్కారాన్ని అంగీకరించాలా?'):tr('','समाधान अस्वीकार करें?','పరిష్కారాన్ని తిరస్కరించాలా?');
+    if(a.type==='overtime')return tr('',`${a.minutes} अतिरिक्त मिनट का अनुरोध करें?`,`${a.minutes} అదనపు నిమిషాలు కోరాలా?`);
+    if(a.type==='overtimeReply')return ({Approved:tr('','ओवरटाइम स्वीकृत करें?','ఓవర్‌టైమ్ ఆమోదించాలా?'),Rejected:tr('','ओवरटाइम अस्वीकार करें?','ఓవర్‌టైమ్ తిరస్కరించాలా?'),'Needs clarification':tr('','स्पष्टीकरण माँगें?','వివరణ కోరాలా?')})[a.reply];
+    if(a.type==='statement'||a.type==='concern')return tr('','अपना बयान दर्ज करें? ','మీ నివేదిక నమోదు చేయాలా? ')+a.note;
+    if(a.type==='group')return tr('','काम के मिनट ','పని నిమిషాలు ')+a.minutes+' · '+a.workers.map(person).join(', ');
   }
   const breakText = a.breakMinutes ? ' including ' + hours(a.breakMinutes) + ' break' : '';
   const descriptions = {
@@ -94,17 +121,31 @@ function describe(a) {
   return descriptions[a.type]?.() ?? 'Reset this browser’s fictional demo records?';
 }
 function review(action,summary=describe(action),read=false) {
-  if (saving) return;
+  if (saving || pending || (processing && !read)) return;
+  voiceReview=read;
   pending={role:role(),relationship:relationship(),key:crypto.randomUUID(),confirmed:true,action};
   $('summary').textContent=summary;
+  $('edit-command').hidden=!read;
+  $('edit-command').textContent=tr('Edit command','निर्देश सुधारें','ఆదేశం సవరించండి');
   $('review-status').textContent='';
   $('review').returnValue='';
   if (!$('review').open) $('review').showModal();
   if (read) show(summary,true);
 }
+const editCommand=button('Edit command',()=>{
+  $('review').close('cancel');
+  $('transcript').focus();
+  $('transcript').select();
+});
+editCommand.id='edit-command';
+$('voice-confirm').before(editCommand);
 $('review').addEventListener('close',async () => {
   if ($('review').returnValue!=='confirm' || !pending) { pending=null; return; }
   saving=true;
+  $('content').inert=true;
+  for(const el of document.querySelectorAll('[data-step]'))el.disabled=true;
+  show(tr('Saving…','दर्ज कर रहे हैं…','నమోదు చేస్తున్నాము…'));
+  const read=voiceReview;
   const request=pending;
   pending=null;
   try {
@@ -116,14 +157,9 @@ $('review').addEventListener('close',async () => {
     if (!response.ok) throw Error(payload.error);
     await refresh();
     const a=request.action;
-    const record=state?.records.find(x=>x.worker===a.worker && x.date===(a.date ?? state.today));
-    const result=a.type==='clock' && a.event==='out' && record?.claims.worker;
-    if (result) {
-      const net=result.minutes-result.breakMinutes;
-      show(`Checked out. Elapsed ${hours(result.minutes)}, break ${hours(result.breakMinutes)}, net ${hours(net)}, regular ${hours(Math.min(net,record.terms.regularMinutes))}, overtime ${hours(Math.max(0,net-record.terms.regularMinutes))}.`,true);
-    } else show(a.type==='reset'?'Demo reset.':'Saved.');
-  } catch(error) { show(error.message); }
-  finally { saving=false; }
+    show(a.type==='reset'?'Demo reset.':tr('Saved.','दर्ज हो गया।','నమోదైంది.'),read);
+  } catch(error) { show(read?localizedError(error.message):error.message,read); }
+  finally { saving=false;$('content').inert=false;for(const el of document.querySelectorAll('[data-step]'))el.disabled=!state?.attendance[worker()]?.allowed.includes(el.dataset.step); }
 });
 function fields(title, specs, onSubmit) {
   const details=node('details');
@@ -169,13 +205,14 @@ function render() {
   $('export-pdf').href=real?'/api/work/statement?'+new URLSearchParams({relationship:relationship()}):'/api/statement?'+new URLSearchParams({worker:worker()});
   const totals=state.balances[worker()];
   $('metrics').replaceChildren();
-  for (const [label,value] of [['Undisputed earnings',totals.earned],['Outstanding balance',totals.outstanding],['Disputed wages',totals.disputed]]) {
+  for (const [label,value] of [['Undisputed earnings',totals.earned],[isWorker?'Wages receivable':'Wages payable',totals.outstanding],['Disputed wages',totals.disputed]]) {
     const tile=node('div',undefined,'metric');
     tile.append(node('span',label),node('strong',money(value)));
     $('metrics').append(tile);
   }
   $('content').replaceChildren();
   const agreements=card('agreements','Work agreements');
+  if(!selected(state.agreements).length) agreements.append(node('p',isWorker?'Your contractor has not proposed a work agreement yet. Review the terms here when the proposal arrives.':'No work agreement created yet.'));
   for (const row of selected(state.agreements).slice().reverse()) {
     const item=node('article');
     item.append(node('h3',`Agreement v${row.version}`),mark(row.status),node('p',agreement(row)));
@@ -189,18 +226,28 @@ function render() {
     item.append(tools);
     agreements.append(item);
   }
-  if (!isWorker) agreements.append(fields('Propose a new version',[
+  if (!isWorker) agreements.append(fields(selected(state.agreements).length?'Propose a new version':'Create work agreement',[
     ['rate','Rate in rupees','number',800],['basis','Rate type',['daily','hourly']],['regularMinutes','Regular hours','number',8],
     ['overtimeRate','Overtime rupees per hour','number',150],['schedule','Payment schedule','text','Saturday'],['effective','Effective date','date',state.today]
   ],a=>offer('propose',{...a,rate:Math.round(a.rate*100),regularMinutes:Math.round(a.regularMinutes*60),overtimeRate:Math.round(a.overtimeRate*100)})));
   const work=card('hours','Work hours');
+  const clock=state.attendance[worker()];
+  const time=value=>value?new Date(value).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'numeric',minute:'2-digit'}):'—';
+  work.append(mark(({none:'Not checked in',in:'Working',resume:'Working',break:'On break',out:'Work completed'})[clock.phase]),
+    node('p',`Check-in ${time(clock.checkIn)} · Breaks ${clock.breakMinutes} min · Check-out ${time(clock.checkOut)}`));
+  if(!selected(state.records).length) work.append(node('p','No daily claims yet. Submit your hours once an agreement is active.'));
   if (isWorker) {
     const tools=node('div',undefined,'tools');
     for (const [caption,event] of [['Check in','in'],['Start break','break'],['End break','resume'],['Check out','out']])
-      tools.append(button(caption,()=>offer('clock',{event})));
+    {
+      const control=button(caption,()=>offer('clock',{event}));
+      control.disabled=!clock.allowed.includes(event);
+      control.dataset.step=event;
+      tools.append(control);
+    }
     work.append(tools);
-    for (const event of selected(state.clocks).slice(-6)) work.append(node('p',event.event+' · '+new Date(event.at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})));
   }
+  for (const event of selected(state.clocks).slice(-6)) work.append(node('p',({in:'Check-in',out:'Check-out',break:'Break started',resume:'Break ended'})[event.event]+' · '+new Date(event.at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})));
   work.append(fields('Submit independent hours',[dateField(),...claimFields()],a=>offer('claim',hoursInput(a))));
   for (const row of selected(state.records).slice().reverse()) {
     const item=node('article');
@@ -209,6 +256,7 @@ function render() {
     work.append(item);
   }
   const disputes=card('disputes','Disputes');
+  if(!selected(state.records).some(x=>x.comparison?.mismatch) && !selected(state.payments).some(x=>x.received!==null && x.received!==x.amount)) disputes.append(node('p','No discrepancies recorded.'));
   for (const row of selected(state.records).filter(x=>x.comparison?.mismatch)) {
     const item=node('article');
     const c=row.comparison;
@@ -237,6 +285,8 @@ function render() {
     for (const concern of selected(state.concerns)) disputes.append(node('p','Private · '+concern.note));
   }
   const payments=card('payments','Payments and advances');
+  if(!selected(state.payments).length) payments.append(node('p','No payments or advances declared yet.'));
+  for(const report of selected(state.reports)) payments.append(node('p',report.role+' · '+describe({...report,type:'financialReport'})+' · Independent statement'));
   if (!isWorker) payments.append(fields('Record a payment',[dateField(),['amount','Amount in rupees','number'],['method','Method',['Cash','UPI']],['kind','Type',['settlement','advance']]],a=>offer('pay',{...a,amount:Math.round(a.amount*100)})));
   for (const row of selected(state.payments).slice().reverse()) {
     const item=node('article');
@@ -274,7 +324,7 @@ function render() {
   const audit=card('audit','Activity history');
   for (const item of selected(state.audit).slice().reverse()) audit.append(node('p',item.type+' · '+item.role+' · '+new Date(item.at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})));
 }
-async function refresh() {
+async function refresh(background=false) {
   const ticket=++loading;
   const id=worker();
   try {
@@ -283,6 +333,7 @@ async function refresh() {
     if (!real && !result.people.some(x=>x.id===id))
       result=await api('/api/state?'+new URLSearchParams({role:role(),worker:'raju'}));
     if (ticket!==loading) return;
+    if(background===true && (JSON.stringify(state)===JSON.stringify(result) || pending || saving || document.activeElement?.closest('#content form'))) return;
     state=result;
     if (!real) {
       $('worker').replaceChildren(...state.people.map(x=>new Option(x.name,x.id,false,x.id===id)));
@@ -294,18 +345,25 @@ async function refresh() {
 function respond(question) {
   const {person:id,query}=question;
   const totals=state.balances[id] ?? state.balances[worker()];
+  if(query==='yesterday'){
+    const d=new Date(state.today+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-1);
+    const row=state.records.find(x=>x.worker===id && x.date===d.toISOString().slice(0,10));
+    return row?Object.entries(row.claims).map(([side,c])=>(side==='worker'?tr('Worker','कामगार','కార్మికుడు'):tr('Contractor','ठेकेदार','కాంట్రాక్టర్'))+' '+(c.minutes-c.breakMinutes)/60+tr(' hours',' घंटे',' గంటలు')).join(', '):tr('No hours reported yesterday.','कल के घंटे दर्ज नहीं हैं।','నిన్నటి గంటలు నమోదు కాలేదు.');
+  }
   if (query==='agreement') {
     const terms=state.agreements.filter(x=>x.worker===id && (x.status==='Proposed' || x.status==='Active')).slice().reverse()[0];
     if (terms) return agreement(terms);
     return locale()==='hi-IN'?'कोई समझौता उपलब्ध नहीं है।':locale()==='te-IN'?'ఒప్పందం అందుబాటులో లేదు.':'No agreement is available.';
   }
-  if (query==='schedule') return state.agreements.filter(x=>x.worker===id && x.status==='Active' && x.effective<=state.today).sort((a,b)=>b.effective.localeCompare(a.effective)||b.version-a.version)[0]?.schedule ?? 'No active payment schedule.';
-  if (query==='deductions') return `Recorded advances acknowledged by the worker total ${money(totals.advances)}. No discretionary deductions are applied.`;
-  if (query==='disputes') return state.records.filter(x=>x.status==='Open'||x.status==='Unresolved'||x.status==='Resolution proposed').map(x=>person(x.worker)+' '+x.date).join(', ') || 'No unresolved work discrepancies.';
-  if (query==='acknowledgments') return state.payments.filter(x=>x.received===null).map(x=>person(x.worker)+' '+money(x.amount)).join(', ') || 'No pending payment acknowledgments.';
-  if (query==='overtime') return state.records.filter(x=>x.comparison?.worker.overtimeMinutes||x.comparison?.contractor.overtimeMinutes).map(x=>person(x.worker)+' '+x.date).join(', ') || 'No comparable overtime claims.';
+  if (query==='schedule') return state.agreements.filter(x=>x.worker===id && x.status==='Active' && x.effective<=state.today).sort((a,b)=>b.effective.localeCompare(a.effective)||b.version-a.version)[0]?.schedule ?? tr('No active payment schedule.','भुगतान का समय अभी तय नहीं है।','చెల్లింపు షెడ్యూల్ ఇంకా లేదు.');
+  if (query==='deductions') return tr('Acknowledged advances: ','प्राप्त अग्रिम: ','నిర్ధారించిన ముందస్తు: ')+money(totals.advances);
+  if (query==='disputes') return state.records.filter(x=>x.status==='Open'||x.status==='Unresolved'||x.status==='Resolution proposed').map(x=>person(x.worker)+' '+x.date).join(', ') || tr('No unresolved work discrepancies.','काम का कोई खुला विवाद नहीं है।','పని గంటలపై పెండింగ్ వివాదాలు లేవు.');
+  if (query==='acknowledgments') return state.payments.filter(x=>x.received===null).map(x=>person(x.worker)+' '+money(x.amount)).join(', ') || tr('No pending payment acknowledgments.','भुगतान की पुष्टि लंबित नहीं है।','పెండింగ్ చెల్లింపు నిర్ధారణలు లేవు.');
+  if (query==='overtime') return state.records.filter(x=>x.comparison?.worker.overtimeMinutes||x.comparison?.contractor.overtimeMinutes).map(x=>person(x.worker)+' '+x.date).join(', ') || tr('No comparable overtime claims.','तुलना के लिए ओवरटाइम रिकॉर्ड नहीं हैं।','పోల్చడానికి అదనపు పని రికార్డులు లేవు.');
   if (query==='period') {
     const p=state.periods[id][question.week?'week':'today'];
+    if(locale()==='hi-IN') return `${question.week?'इस हफ्ते':'आज'} की निर्विवाद कमाई ${money(p.earned)}। पुष्टि किए गए काम के घंटे ${p.minutes/60}।`;
+    if(locale()==='te-IN') return `${question.week?'ఈ వారం':'ఈ రోజు'} వివాదం లేని సంపాదన ${money(p.earned)}. నిర్ధారించిన పని గంటలు ${p.minutes/60}.`;
     return `${question.week?'This week':'Today'} · ${money(p.earned)} undisputed earnings · ${hours(p.minutes)} confirmed work · ${hours(p.overtime)} confirmed overtime · ${money(p.advances)} acknowledged advances.`;
   }
   const amount=money(question.all?Object.values(state.balances).reduce((n,x)=>n+x.outstanding,0):totals.outstanding);
@@ -313,29 +371,55 @@ function respond(question) {
   if (locale()==='te-IN') return `బాకీ మొత్తం ${amount}. వివాదంలో ఉన్న కూలి ${money(totals.disputed)}.`;
   return `Outstanding balance ${amount}. Disputed wages ${money(totals.disputed)}. Acknowledged advances ${money(totals.advances)}.`;
 }
-function command(text) {
-  if (!state) return;
+function localizedError(message){
+  const item=/Item (\d+)/.exec(message)?.[1];
+  const prefix=item?tr('Item ','भाग ','అంశం ')+item+' · ':'';
+  if(/active agreement/i.test(message)) return prefix+tr('An accepted agreement must cover this work date.','काम की तारीख के लिए स्वीकृत समझौता चाहिए।','ఈ పని తేదీకి ఆమోదించిన ఒప్పందం అవసరం.');
+  if(/already recorded/.test(message)) return prefix+tr('Your hours are already recorded. Use the dispute or correction workflow.','आपके घंटे पहले दर्ज हैं। सुधार का अनुरोध करें।','మీ గంటలు ఇప్పటికే నమోదయ్యాయి. సవరణ కోరండి.');
+  return prefix+tr(message,'कार्रवाई पूरी नहीं हुई। तारीख, घंटे, राशि और भुगतान की स्थिति जाँचें।','చర్య పూర్తి కాలేదు. తేదీ, గంటలు, మొత్తం, చెల్లింపు స్థితిని తనిఖీ చేయండి.');
+}
+async function command(text) {
+  if (!state || processing || pending || saving) return;
+  const scope=relationship(),identity=worker(),side=role();
   const result=intent(text,{role:role(),worker:worker(),state,reviewing:!!pending});
   if (result.confirm||result.cancel) $('review').close(result.confirm?'confirm':'cancel');
   else if (result.repeat && lastSpoken) show(lastSpoken,true);
-  else if (result.action) review(result.action,describe(result.action),true);
+  else if (result.action) {
+    const a=result.action;
+    if(a.type==='clock' && !state.attendance[a.worker]?.allowed.includes(a.event)){
+      const phase=state.attendance[a.worker]?.phase;
+      return show(phase==='break'?tr('End your current break first.','पहले अपना ब्रेक खत्म करें।','ముందుగా విరామం ముగించండి.'):
+        phase==='none'?tr('Check in first.','पहले चेक इन करें।','ముందుగా చెక్ ఇన్ చేయండి.'):
+        phase==='out'?tr('Today’s session is complete.','आज का काम पूरा है।','నేటి పని పూర్తయింది.'):tr('You are working. Start a break or check out.','ब्रेक शुरू करें या चेक आउट करें।','విరామం ప్రారంభించండి లేదా చెక్ అవుట్ చేయండి.'),true);
+    }
+    processing=true;
+    try {
+      await api(real?'/api/work/preview':'/api/preview',{relationship:scope,role:side,key:crypto.randomUUID(),action:a});
+      if(scope!==relationship() || identity!==worker() || side!==role())return;
+      const rows=a.actions ?? [a];
+      const summary=rows.map(part=>[person(part.worker),siteName(state.people.find(p=>p.id===part.worker)?.site),part.date ?? state.today,describe(part)].join(' · ')).join('\n')+'\n'+voiceCopy().confirm;
+      review(a,summary,true);
+    } catch(error){show(localizedError(error.message),true);}
+    finally{processing=false;}
+  }
   else if (result.query) show(respond(result),true);
-  else show(result.error ?? 'There is no previous response to repeat.',true);
+  else show(tr(result.error ?? 'There is no previous response to repeat.','कृपया घंटे, राशि और यह बताएं कि पैसा मिला, दिया या बकाया है।','గంటలు, మొత్తం, డబ్బు అందిందా, ఇచ్చారా లేదా బాకీ ఉందా చెప్పండి.'),true);
 }
 $('voice-form').addEventListener('submit',event=>{event.preventDefault();command($('transcript').value);});
 function listen(control) {
+  if(recognition || processing || saving)return;
   const Recognition=window.SpeechRecognition ?? window.webkitSpeechRecognition;
   const reviewing=control.id==='voice-confirm';
   const status=text=>reviewing?$('review-status').textContent=text:show(text);
   if (!Recognition) return status(voiceCopy().unavailable);
+  if(speaking && globalThis.speechSynthesis?.speaking) return status(tr('Listen to the response, then start the microphone.','उत्तर सुनने के बाद माइक्रोफ़ोन चालू करें।','సమాధానం విన్న తర్వాత మైక్రోఫోన్ ప్రారంభించండి.'));
   globalThis.speechSynthesis?.cancel();
+  spokenGeneration++;speaking=false;
   const mic=new Recognition();
+  recognition=mic;
   mic.lang=locale();
   mic.onstart=()=>{ control.setAttribute('aria-pressed','true'); status(voiceCopy().listen); };
-  mic.onend=()=> control.setAttribute('aria-pressed','false');
-  mic.onerror=()=>status(voiceCopy().unavailable);
-  mic.onresult=event=>{
-    const text=event.results[0][0].transcript;
+  captureFinal(mic,text=>{
     if (reviewing) {
       const result=intent(text,{role:role(),worker:worker(),state,reviewing:true});
       if (result.confirm||result.cancel) $('review').close(result.confirm?'confirm':'cancel');
@@ -344,13 +428,15 @@ function listen(control) {
       $('transcript').value=text;
       command(text);
     }
-  };
-  try { mic.start(); } catch { status('Could not start the microphone.'); }
+  },()=>{if(recognition===mic)recognition=null;control.setAttribute('aria-pressed','false');},()=>status(voiceCopy().unavailable));
+  try { mic.start(); } catch { recognition=null;status(voiceCopy().unavailable); }
 }
 for (const id of ['mic','voice-confirm']) $(id).addEventListener('click',()=>listen($(id)));
 $('role').addEventListener('change',()=>{localStorage.setItem('shram-demo-role',role());refresh();});
 $('worker').addEventListener('change',()=>{localStorage.setItem('shram-demo-worker',worker());refresh();});
 $('locale').addEventListener('change',()=>{
+  stopMic();globalThis.speechSynthesis?.cancel();lastSpoken='';
+  if(real) api('/api/work/language',{locale:locale()}).catch(error=>show(error.message));
   localStorage.setItem(real?'shram-work-language':'shram-demo-language',locale());
   if(state) render(); else voiceLabels();
 });
@@ -366,12 +452,14 @@ $('export').addEventListener('click',()=>{
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
 function openRelationship() {
+  stopMic();globalThis.speechSynthesis?.cancel();lastSpoken='';
   state=null;
+  show(relationship()?'Loading work records…':'');
   $('content').replaceChildren();
   $('metrics').replaceChildren();
   for (const id of ['overview','voice']) $(id).hidden=!relationship();
   if (relationship()) localStorage.setItem('shram-relationship-'+account.id,relationship());
-  return refresh();
+  return refresh().then(()=>{if($('message').textContent==='Loading work records…')show('');});
 }
 async function loadWorkspace() {
   const {user,relationships}=await api('/api/work');
@@ -433,7 +521,7 @@ if (real) {
   api('/api/auth/me').then(async({user})=>{
     if (!user) return location.replace('/');
     account=user;
-    $('locale').value=localStorage.getItem('shram-work-language') ?? account.locale;
+    $('locale').value=account.locale;
     connectionPanel();
     await loadWorkspace();
   }).catch(error=>show(error.message));
@@ -442,3 +530,19 @@ if (real) {
   $('locale').value=localStorage.getItem('shram-demo-language') ?? localStorage.getItem('shram-language') ?? 'en-IN';
   refresh();
 }
+let syncing=false;
+async function sync(){
+  if(!real || !account || document.hidden || pending || processing || saving || syncing)return;
+  syncing=true;
+  try{
+    const data=await api('/api/work');
+    const ids=data.relationships.map(x=>x.id).join();
+    if(ids!==Array.from($('relationship').options,x=>x.value).join()) await loadWorkspace();
+    else await refresh(true);
+  }catch(error){show(error.message);}
+  finally{syncing=false;}
+}
+window.addEventListener('focus',sync);
+window.addEventListener('hashchange',sync);
+document.addEventListener('visibilitychange',sync);
+setInterval(sync,3500);

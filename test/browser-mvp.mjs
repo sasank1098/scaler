@@ -16,7 +16,8 @@ const base=external ?? 'http://127.0.0.1:'+server.address().port;
 const chrome=spawn(chromePath,['--headless','--disable-gpu','--remote-debugging-port=0','--user-data-dir='+dir,'about:blank'],{stdio:'ignore',windowsHide:true});
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn,label){
-  for(let attempt=0;attempt<100;attempt++){
+  const deadline=Date.now()+(external?45000:15000);
+  while(Date.now()<deadline){
     const value=await fn();
     if(value) return value;
     await sleep(100);
@@ -73,7 +74,7 @@ try {
     const review=async()=>{
       await wait("document.querySelector('#review')?.open",'confirmation modal');
       await click('#review button[value=confirm]');
-      await wait("document.querySelector('#message')?.textContent==='Saved.'",'confirmed action');
+      await wait("document.querySelector('#message')?.textContent.startsWith('Saved.')",'confirmed action');
     };
     return {run,visit,wait,click,choose,fill,review,sessionId};
   }
@@ -102,32 +103,85 @@ try {
   await contractor.wait("document.querySelector('#agreements details')",'contractor relationship');
   await contractor.run("document.querySelector('#agreements details').open=true;document.querySelector('#agreements form').requestSubmit();true");
   await contractor.review();
-  await worker.visit('/workspace');
-  await worker.wait("document.querySelector('#agreements')?.textContent.includes('Proposed')",'proposed agreement following reload');
+  const focus=client=>call('Page.bringToFront',{},client.sessionId);
+  await focus(worker);
+  await worker.wait("document.querySelector('#agreements')?.textContent.includes('Proposed')",'proposal synchronized without reload');
   await worker.choose('Accept');
   await worker.review();
+  // Exercise browser event order without using a real microphone or audio device.
+  await worker.run(`window.audioProbe={spoken:[],started:0,stopped:0};
+    window.SpeechRecognition=class {
+      start(){audioProbe.started++;audioProbe.mic=this;this.onstart?.();}
+      stop(){audioProbe.stopped++;queueMicrotask(()=>this.onend?.());}
+      abort(){this.onend?.();}
+    };
+    Object.defineProperty(window,'speechSynthesis',{configurable:true,value:{
+      speaking:false,cancel(){this.speaking=false;},getVoices(){return [{lang:'en-IN'},{lang:'hi-IN'}];},
+      speak(u){this.speaking=true;audioProbe.spoken.push(u);},
+    }});
+    window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
+    window.finishAudio=()=>{speechSynthesis.speaking=false;audioProbe.spoken.at(-1)?.onend?.();};
+    window.deliverFinal=text=>{
+      document.querySelector('#mic').click();
+      const mic=audioProbe.mic;
+      for(const isFinal of [false,true,true]) mic.onresult({results:[Object.assign([{transcript:text}],{isFinal})]});
+    };true`);
+  for(let count=1;count<=2;count++){
+    await worker.run("deliverFinal('How much money is pending?');true");
+    await worker.wait('audioProbe.spoken.length==='+count,'one response to finalized result');
+    await worker.click('#mic');
+    assert.equal(await worker.run('audioProbe.started'),count,'listening blocked during playback');
+    await worker.run('finishAudio();true');
+  }
+  await focus(contractor);
+  await contractor.wait("document.querySelector('#agreements')?.textContent.includes('Active')",'worker acceptance synchronized');
   for(const [client,minutes] of [[worker,10],[contractor,8]]){
-    await client.visit('/workspace');
+    await focus(client);
     await client.wait("document.querySelector('#hours form')",'attendance form');
     await client.run("document.querySelector('#hours details').open=true");
-    await client.fill('#hours form',{minutes});
+    if(client===worker){
+      await client.run("document.querySelector('#transcript').value='I worked ten hours and I need to receive two thousand rupees';document.querySelector('#voice-form').requestSubmit();true");
+      await client.wait("document.querySelector('#review').open && document.querySelector('#summary').textContent.includes('2,000')",'multi-action review');
+      assert.equal(await client.run('audioProbe.spoken.length'),3,'one spoken confirmation');
+      await client.run('finishAudio();true');
+    }else await client.fill('#hours form',{minutes});
     await client.review();
+    if(client===worker){
+      assert.equal(await client.run('audioProbe.spoken.length'),4,'one spoken success');
+      await client.run('finishAudio();true');
+    }
   }
   await contractor.wait("document.querySelector('#disputes')?.textContent.includes('₹300')",'₹300 dispute');
+  await focus(worker);
+  await worker.wait("document.querySelector('#disputes')?.textContent.includes('₹300')",'worker sees both claims');
+  await focus(contractor);
   await contractor.run("[...document.querySelectorAll('#disputes details')].find(x=>x.querySelector('summary')?.textContent==='Propose resolution').open=true");
   await contractor.fill('#disputes details[open] form',{minutes:10});
   await contractor.review();
-  await worker.visit('/workspace');
+  await focus(worker);
   await worker.wait("document.querySelector('#disputes')?.textContent.includes('accept resolution')",'resolution offer');
   await worker.choose('accept resolution');
   await worker.review();
+  await focus(contractor);
+  await contractor.wait("document.querySelector('#disputes')?.textContent.includes('Mutually resolved')",'shared resolution');
   await contractor.run("document.querySelector('#payments details').open=true");
   await contractor.fill('#payments form',{amount:800});
   await contractor.review();
-  await worker.visit('/workspace');
+  await focus(worker);
   await worker.wait("document.querySelector('#payments details')",'worker payment');
   await worker.run("document.querySelector('#payments details').open=true; document.querySelector('#payments form').requestSubmit();true");
   await worker.review();
+  await focus(contractor);
+  await contractor.wait("document.querySelector('#payments')?.textContent.includes('Acknowledged')",'receipt synchronized');
+  await focus(worker);
+  const available=expected=>worker.wait("document.querySelectorAll('[data-step]').length===4 && JSON.stringify([...document.querySelectorAll('[data-step]:enabled')].map(x=>x.dataset.step))==="+JSON.stringify(JSON.stringify(expected)),'attendance controls '+expected);
+  await available(['in']);
+  for(const [event,next] of [['in',['break','out']],['break',['resume']],['resume',['break','out']],['break',['resume']],['resume',['break','out']],['out',[]]]){
+    await worker.click('[data-step="'+event+'"]');
+    await worker.review();
+    await available(next);
+    if(event==='in'||event==='break'){await worker.visit('/workspace');await available(next);}
+  }
   await worker.visit('/workspace');
   await worker.wait("document.querySelector('#payments')?.textContent.includes('Acknowledged')",'persistent payment');
   const pdf=await worker.run("(async()=>{const r=await fetch(document.querySelector('#export-pdf').href);return [r.status,r.headers.get('content-type'),(await r.text()).startsWith('%PDF-')];})()");

@@ -25,7 +25,7 @@ test('voice transcript extraction, localized digits, missing fields and contextu
   assert.equal(intent('రాజు ఎనిమిది గంటలు worked',worker).action.minutes,480);
   assert.equal(intent('Mark Raju and Ravi present for eight hours',contractor).action.workers.length,2);
   assert.equal(intent('Daily wage eight hundred for eight hours, overtime one hundred fifty, pay every Saturday',contractor).action.overtimeRate,15000);
-  assert.ok(intent('I paid Raju three thousand through UPI',contractor).error);
+  assert.ok(intent('I paid Raju through UPI',contractor).error);
   assert.ok(intent('Ravi worked eight hours',worker).error);
   assert.equal(intent('How much money is pending?',worker).person,'raju');
   assert.equal(intent('haan', {...worker,reviewing:true}).confirm,true);

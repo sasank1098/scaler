@@ -4,43 +4,125 @@ const numbers = new Map(Object.entries({
   twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90,
   ek:1,do:2,teen:3,char:4,paanch:5,chhe:6,saat:7,aath:8,nau:9,das:10,
   'एक':1,'दो':2,'तीन':3,'चार':4,'पाँच':5,'छह':6,'सात':7,'आठ':8,'नौ':9,'दस':10,
-  'ఒకటి':1,'రెండు':2,'మూడు':3,'నాలుగు':4,'ఐదు':5,'ఆరు':6,'ఏడు':7,'ఎనిమిది':8,'తొమ్మిది':9,'పది':10
+  'ग्यारह':11,'बारह':12,'पंद्रह':15,'बीस':20,'तीस':30,'चालीस':40,'पचास':50,'साठ':60,'डेढ़':1.5,
+  'ఒకటి':1,'ఒక':1,'రెండు':2,'మూడు':3,'నాలుగు':4,'ఐదు':5,'ఆరు':6,'ఏడు':7,'ఎనిమిది':8,'తొమ్మిది':9,'పది':10,
+  'పన్నెండు':12,'పదిహేను':15,'ఇరవై':20,'ముప్పై':30,'నలభై':40,'యాభై':50,'అరవై':60
 }));
 export function normalize(text) {
-  const words = text.toLowerCase().replace(/[०-९]/g,x=>x.charCodeAt(0)-2406).replace(/[౦-౯]/g,x=>x.charCodeAt(0)-3174).replace(/(?<=\d),(?=\d)/g,'').replace(/[^\p{L}\p{M}\d.\s-]/gu,' ').split(/[\s-]+/);
+  const words = text.toLowerCase().replace(/[०-९]/g,x=>x.charCodeAt(0)-2406).replace(/[౦-౯]/g,x=>x.charCodeAt(0)-3174).replace(/(?<=\d),(?=\d)/g,'').replace(/half (?:an? )?hour/g,'30 minutes').replace(/\b(\d+(?:\.\d+)?)k\b/g,(_,n)=>String(Number(n)*1000)).replace(/[^\p{L}\p{M}\d.\s-]/gu,' ').split(/[\s-]+/);
   const result = [];
   for (let i=0;i<words.length;i++) {
-    let n = numbers.get(words[i]);
-    if (n === undefined) { result.push(words[i]); continue; }
-    if (['hundred','sau','सौ','వందలు','thousand','hazaar','हज़ार','వేలు'].includes(words[i+1])) {
-      n *= ['hundred','sau','सौ','వందలు'].includes(words[++i]) ? 100 : 1000;
-      if (words[i+1] === 'and' && numbers.has(words[i+2])) i++;
-      if (numbers.has(words[i+1])) n += numbers.get(words[++i]);
+    const value=numbers.get(words[i]);
+    const scales={hundred:100,sau:100,'सौ':100,'వందలు':100,thousand:1000,hazaar:1000,'हजार':1000,'हज़ार':1000,'వేల':1000,'వేలు':1000,lakh:100000,'लाख':100000,'లక్షలు':100000};
+    if(value===undefined && !(Object.hasOwn(scales,words[i+1]) && /^\d+(?:\.\d+)?$/.test(words[i]))){result.push(words[i]);continue;}
+    let part=value ?? Number(words[i]), total=0;
+    while(i+1<words.length){
+      const next=words[i+1];
+      if(Object.hasOwn(scales,next)){
+        i++;
+        part*=scales[next];
+        if(scales[next]>=1000){total+=part;part=0;}
+        if(words[i+1]==='and' && numbers.has(words[i+2])) i++;
+      }else if(numbers.has(next) && (part===0 || part>=20 && part%10===0)){
+        part+=numbers.get(words[++i]);
+      }else break;
     }
-    if (n >= 20 && n % 10 === 0 && numbers.has(words[i+1]) && numbers.get(words[i+1]) < 10) n += numbers.get(words[++i]);
-    result.push(n);
+    result.push(total+part);
   }
   return result.join(' ');
+}
+const meanings=[
+  ['promised',/promis|वादा|హామీ/],
+  ['owed',/need to (?:receive|pay)|have to pay|yet to (?:pay|receive)|should (?:get|receive|pay)|to be paid|\bow(?:e|ed|ing)\b|देना है|मिलना है|చెల్లించాలి|రావాలి/],
+  ['earned',/earned|कमाए|సంపాదించ/],
+  ['paid',/\bpaid\b|\bgave\b|दिए|दिये|दिया|ఇచ్చాను|చెల్లించాను/],
+  ['received',/receiv(?:ed|ing)|got|मिले|मिला|అందాయి|అందింది|అందుకున్నాను|ఇచ్చారు/]
+];
+const duration=/(\d+(?:\.\d+)?)\s*(?:(regular|overtime|extra)\s+)?(hours?|hrs?|ghante?|घंट[ेा]|గంటలు|గంట|minutes?|mins?|मिनट|నిమిషాలు|నిమిషాల)/g;
+function extractReport(text,t,context,person) {
+  const {role,state}=context;
+  const yesterday=/yesterday|कल|నిన్న/.test(t);
+  const date=new Date(state.today+'T00:00:00Z');
+  if(yesterday) date.setUTCDate(date.getUTCDate()-1);
+  const day=date.toISOString().slice(0,10);
+  const common={worker:person,date:day};
+  const error=()=>({error:'Please clarify the hours, amount and whether the money was owed, paid or received.'});
+  if (/tomorrow|last (?:week|month)|\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|n['’]t|\b(?:not|never|unless|maybe|if|will|might|would)\b|नहीं|లేదు|\d{4}-\d{2}-\d{2}|-\d/.test(text.toLowerCase()) || yesterday && /today|आज|ఈరోజు/.test(t)) return error();
+  const clauses=t.replace(/out of(?: the)?/g,' and owed ').split(/\s+(?:and|but|और|लेकिन|కానీ|మరియు)\s+|\s+(?=నాకు|నేను అతనికి)|\s+(?=my contractor|i paid|i received)/);
+  let minutes=0,breakMinutes=0,work=false,parsedBreak=false;
+  const actions=[];
+  for(const clause of clauses.filter(Boolean)){
+    const spans=[...clause.matchAll(duration)];
+    let remaining=clause;
+    for(const match of spans){
+      const count=Math.round(Number(match[1])*(/min|मिनट|నిమిష/.test(match[3])?1:60));
+      const tail=clause.slice(match.index+match[0].length);
+      if(/^\s*(?:(?:lunch|का|की)\s+)?(?:break|ब्रेक|విరామం)/.test(tail) || /(?:break|ब्रेक|విరామం)\s*(?:of|for)?\s*$/.test(clause.slice(0,match.index))) {breakMinutes+=count;parsedBreak=true;}
+      else { minutes+=count;work=true; }
+      remaining=remaining.replace(match[0],' ');
+    }
+    const amounts=[...remaining.matchAll(/\d+(?:\.\d+)?/g)];
+    const meaning=meanings.find(([,pattern])=>pattern.test(remaining))?.[0];
+    if(!meaning && !amounts.length && spans.length && !/paid|receive|owe|payment|rupees|रुपये|రూపాయలు/.test(remaining)) continue;
+    if(!meaning || amounts.length!==1 || /\b(?:if|maybe|might|will|would)\b/.test(remaining)) return error();
+    const amount=Math.round(Number(amounts[0][0])*100);
+    const kind=/advance|अग्रिम|అడ్వాన్స్/.test(clause)?'advance':'settlement';
+    if (role==='contractor' && meaning==='paid'){
+      if(/paid me|gave me|he paid|she paid/.test(clause)) return error();
+      const method=/upi/.test(clause)?'UPI':/cash|नकद|నగదు/.test(clause)?'Cash':'Unspecified';
+      actions.push({...common,type:'pay',amount,kind,method});
+    } else if(role==='worker' && (meaning==='received'||meaning==='paid')){
+      if(meaning==='paid' && !/paid me|contractor paid|ठेकेदार|ఇచ్చారు/.test(clause) && !/my contractor promised/.test(t)) return error();
+      const pending=state.payments.filter(p=>p.worker===person && p.received===null && p.kind===kind && p.date===day);
+      const exact=pending.filter(p=>p.amount===amount);
+      if(exact.length>1 || (!exact.length && pending.length>1)) return error();
+      const target=exact[0] ?? pending[0];
+      actions.push(target?{...common,type:'paymentReply',id:target.id,received:amount}:{...common,type:'financialReport',meaning:'received',kind,amount});
+    } else if(['owed','earned','promised'].includes(meaning)){
+      actions.push({...common,type:'financialReport',meaning,kind,amount});
+    } else return error();
+  }
+  if(work) actions.unshift({...common,type:'claim',minutes,breakMinutes});
+  if(!actions.length || breakMinutes>minutes || /break|ब्रेक|విరామం/.test(t) && !parsedBreak) return error();
+  return {actions,action:actions.length===1?actions[0]:{type:'batch',worker:person,actions}};
 }
 export function intent(text, context) {
   const transcript = normalize(text);
   const { role, worker, state } = context;
-  const aliases = { raju:['राजू','రాజు'], ravi:['रवि','రవి'], suresh:['सुरेश','సురేష్'] };
-  const tokens = transcript.split(/[\s.]+/);
-  const named = state.people.filter(p => [p.name.toLowerCase(),...(aliases[p.id] ?? [])].some(name => tokens.includes(name)));
+  const aliases = { sas:['सास','సాస్'],raju:['राजू','రాజు'], ravi:['रवि','రవి'], suresh:['सुरेश','సురేష్'] };
+  const words=' '+transcript.replaceAll('.',' ').trim()+' ';
+  const named = state.people.filter(p => [p.name.toLowerCase(),...(aliases[p.name.toLowerCase()] ?? [])].some(name => words.includes(' '+name+' ')));
   const person = named[0]?.id ?? worker;
   const amounts = [...transcript.matchAll(/\d+(?:\.\d+)?/g)].map(x=>Number(x[0]));
   const hours = [...transcript.matchAll(/(\d+(?:\.\d+)?)\s*(?:(?:regular|extra|overtime)\s+)?(?:hours?|ghante?|घंट[ेा]|घण्टे|గంటలు|గంట)/g)];
   const action = (type, fields={}) => ({ action:{type,worker:person,...fields} });
   const stop = error => ({error});
   if (role==='worker' && named.some(p=>p.id!==worker)) return stop('Switch to that fictional worker before recording an action.');
-  if (/^(yes|confirm|haan|हाँ|అవును)(?:\s|$)/.test(transcript) && context.reviewing) return {confirm:true};
+  if (/^(yes|confirm|haan|हाँ|हां|అవును)[ .]*$/.test(transcript) && context.reviewing) return {confirm:true};
   if (/^(cancel|no|nahi|नहीं|కాదు)(?:\s|$)/.test(transcript) && context.reviewing) return {cancel:true};
   if (/repeat|again|phir se|फिर से|మళ్ళీ/.test(transcript)) return {repeat:true};
   if (/(?:read|review|hear|listen to|show)(?: the| my)? agreement|समझौता (?:सुनाओ|सुनाएँ|दिखाओ)|ఒప్పందం (?:చదవండి|చూపించండి)/.test(transcript)) return {query:'agreement',person};
   if (/mark.*present/.test(transcript) && role === 'contractor')
     return named.length && hours.length ? action('group',{workers:named.map(p=>p.id),minutes:Math.round(hours[0][1]*60),breakMinutes:0}) : stop('Say each worker’s name and the hours worked.');
   if (named.length > 1) return stop('Choose one worker for this command.');
+  if(role==='contractor' && !named.length){
+    const subject=/^(?:(?:today|yesterday) )?([a-z]+) worked/.exec(transcript.trim())?.[1];
+    const recipient=/\b(?:paid|gave) ([a-z]+)\b/.exec(transcript)?.[1];
+    if(subject && !['he','she','they','i','worker'].includes(subject) || recipient && !['him','her','them','only','an','a','the','wages'].includes(recipient))
+      return stop('Choose the matching worker or clarify the name.');
+  }
+  if (/how many hours.*yesterday|कल.*कितने घंटे|నిన్న.*ఎన్ని గంట/.test(transcript)) return {query:'yesterday',person};
+  if(/इस (?:हफ्ते|सप्ताह)|ఈ వారం/.test(transcript) && /कितन|कमाई|ఎంత|ఎన్ని/.test(transcript))return {query:'period',person,week:true};
+  if(/विवाद.*(?:कौन|दिखा)|कौन.*विवाद|వివాద.*(?:ఏవి|చూపించ)/.test(transcript))return {query:'disputes',person};
+  if (/outstanding wages|how much.*owe/.test(transcript)) return {query:'balance',person};
+  if (/under dispute|claims.*dispute/.test(transcript)) return {query:'disputes',person};
+  const financial=meanings.some(([,pattern])=>pattern.test(transcript));
+  const timed=/\d\s*(?:(?:regular|extra|overtime)\s+)?(?:hours?|hrs?|ghante?|घंट|గంట|minutes?|मिनट|నిమిష)/.test(transcript);
+  if(!/how (?:much|many)|daily wage|hourly wage|agreement|resolve|resolution|request|need to work|approve|reject|clarification|मजदूरी.*घंट|రోజు కూలి/.test(transcript) &&
+     (timed || (financial && /\d/.test(transcript)))) {
+    if(/^\s*(?:did|has|have|can|should|is|was|क्या)\s/.test(transcript) || /[?？]/.test(text)) return stop('Please ask a balance question or clearly state the work or payment you want to report.');
+    return extractReport(text,transcript,context,person);
+  }
   if (/pending|balance|owe|earned|kitna|कितना|बकाया|బాకీ|ఎంత|this week|आज की कमाई|today.*earn|disputed records|disputes|deduct|when.*pay/.test(transcript)) {
     if (/when.*pay/.test(transcript)) return {query:'schedule',person};
     if (/deduct/.test(transcript)) return {query:'deductions',person};
@@ -89,18 +171,37 @@ export function intent(text, context) {
   }
   if (/private concern|निजी शिकायत/.test(transcript) && role==='worker') return action('concern',{note:text});
   if (/my statement|my account of/.test(transcript)) return action('statement',{note:text});
-  for (const [event, pattern] of Object.entries({out:/check out|khatam|खत्म|పని అయిపోయింది/,resume:/resume|wapas|वापस|తిరిగి/,break:/break|ब्रेक|विराम|విరామం/,in:/check in|aa gaya|आ गया|వచ్చాను/}))
+  for (const [event, pattern] of Object.entries({out:/check out|finished working|khatam|खत्म|పని అయిపోయింది/,resume:/resume|break is over|end (?:my |the )?break|wapas|वापस|తిరిగి/,break:/break|ब्रेक|विराम|విరామం/,in:/check in|aa gaya|आ गया|వచ్చాను/}))
     if (pattern.test(transcript) && role==='worker') return action('clock',{event});
   return stop('Try “I worked eight hours,” “check in,” or “how much money is pending?”');
 }
 
-export function speak(text,locale) {
+export function captureFinal(mic,onText,onFinish,onError) {
+  let finalText=null,finished=false;
+  mic.interimResults=false;
+  mic.continuous=false;
+  mic.onresult=event=>{
+    if(finalText!==null || finished) return;
+    const results=Array.from(event.results).slice(event.resultIndex ?? 0).filter(x=>x.isFinal);
+    if(!results.length)return;
+    finalText=results.map(x=>x[0].transcript).join(' ').trim();
+    mic.stop();
+  };
+  mic.onerror=()=>{if(!finished){finished=true;onError();}};
+  mic.onend=()=>{
+    mic.onresult=mic.onend=mic.onerror=mic.onstart=null;
+    onFinish();
+    if(!finished && finalText) {finished=true;onText(finalText);}
+  };
+}
+export function speak(text,locale,done=()=>{}) {
   if (!globalThis.speechSynthesis) return false;
   speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
   const voices = speechSynthesis.getVoices();
   const voice = voices.find(x=>x.lang===locale) ?? voices.find(x=>x.lang.split('-')[0]===locale.split('-')[0]);
-  if (locale!=='en-IN' && !voice) return false;
+  if (!voice) return false;
+  utterance.onend=utterance.onerror=done;
   utterance.lang=locale;
   if (voice) utterance.voice=voice;
   speechSynthesis.speak(utterance);

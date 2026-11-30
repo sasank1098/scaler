@@ -56,6 +56,12 @@ Example commands:
 
 Browser speech was selected to avoid native build dependencies and model downloads. Multilingual Whisper and faster-whisper offer local inference but add model artifacts, CPU and memory demands. whisper.cpp reduces the runtime footprint but still requires packaging and warming a model. A local TTS engine would add voice assets and platform dependencies. Browser playback uses whatever matching voices are available on the device. See the [Web Speech API documentation](https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API) and [whisper.cpp project's model comparison](https://github.com/ggml-org/whisper.cpp#memory-usage).
 
+The same parser handles speech and typed commands. For example, “Yesterday I worked ten hours with a thirty-minute break” proposes an independent daily claim. “I worked eight hours and received two thousand rupees” previews both the attendance claim and receipt. Confirming a combined proposal saves every item in a single database transaction. Cancel or choose **Edit command** to revise it.
+
+An independent statement of money earned, owed, promised or received appears in **Payments and advances** with its author. The server calculates wages from the accepted agreement. A worker receipt can acknowledge an identifiable pending payment for the same worker, date and payment type. An unmatched receipt stays an independent report. The contractor can declare an actual payment without specifying the payment method. The worker must separately acknowledge it. The parser supports a bounded set of intents and date expressions.
+
+The work-hours card shows today's check-in, accumulated break minutes, and check-out in the worksite timezone. Its enabled buttons come from the same attendance rules used by the server. Open account dashboards refresh on focus, navigation and a 3.5-second polling interval. Background refresh defers rendering while a work form has focus or a proposal is being reviewed.
+
 ## Tests and deployment
 
 Run `npm test` and `npm run build`. HTTP tests cover the existing wage workflows, upgrade from the demo schema, account authorization, and persistence after restart. Run `node test/browser-smoke.mjs <path-to-chrome>` for the demo or `node test/browser-mvp.mjs <path-to-chrome>` for the two-profile workflow and layout checks at 360, 390 and 412 pixels.
