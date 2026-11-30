@@ -1,0 +1,1 @@
+{"name":"shramvaani","private":true,"type":"module","scripts":{"start":"node server.mjs","test":"node --test test/*.test.mjs","build":"node --check server.mjs && node --check domain.mjs && node --check public/app.mjs && node --check public/voice.mjs"},"engines":{"node":">=24"}}

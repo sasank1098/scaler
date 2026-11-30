@@ -1,0 +1,128 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createApp } from '../server.mjs';
+import { balance, mutate, seed, today, wages } from '../domain.mjs';
+import { intent, normalize } from '../public/voice.mjs';
+
+test('wages in integer paise for full day, half day, breaks, hourly and overtime',()=>{
+  const terms={rate:80000,regularMinutes:480,overtimeRate:15000,basis:'daily'};
+  assert.equal(wages(terms,{minutes:660,breakMinutes:60}).total,110000);
+  assert.equal(wages(terms,{minutes:240,breakMinutes:0}).total,40000);
+  assert.equal(wages({...terms,rate:10000,basis:'hourly'},{minutes:90,breakMinutes:15}).total,12500);
+});
+test('voice transcript extraction, localized digits, missing fields and contextual responses',()=>{
+  const state={...seed(),today:today()};
+  const worker={state,role:'worker',worker:'raju'};
+  const contractor={...worker,role:'contractor'};
+  assert.equal(normalize('eight hundred'), '800');
+  assert.equal(normalize('₹३,००० ౨'), ' 3000 2');
+  assert.equal(intent('main आठ ghante worked',worker).action.minutes,480);
+  assert.equal(intent('రాజు ఎనిమిది గంటలు worked',worker).action.minutes,480);
+  assert.equal(intent('Mark Raju and Ravi present for eight hours',contractor).action.workers.length,2);
+  assert.equal(intent('Daily wage eight hundred for eight hours, overtime one hundred fifty, pay every Saturday',contractor).action.overtimeRate,15000);
+  assert.ok(intent('I paid Raju three thousand through UPI',contractor).error);
+  assert.ok(intent('Ravi worked eight hours',worker).error);
+  assert.equal(intent('How much money is pending?',worker).person,'raju');
+  assert.equal(intent('haan', {...worker,reviewing:true}).confirm,true);
+});
+test('a corrected payment updates the balance once and preserves both original amounts',()=>{
+  const state=seed();
+  const payment=state.payments.find(x=>x.received!==x.amount);
+  const base={worker:'raju',id:payment.id};
+  assert.equal(balance(state.records,state.payments).outstanding,35000);
+  mutate(state,'worker',{...base,type:'paymentCorrection',amount:27000});
+  const reply={...base,type:'paymentCorrectionReply',proposal:payment.resolution.id,reply:'accept'};
+  assert.throws(()=>mutate(state,'worker',reply),/unavailable/);
+  assert.equal(balance(state.records,state.payments).outstanding,35000);
+  mutate(state,'contractor',reply);
+  assert.equal(payment.amount,30000);
+  assert.equal(payment.received,25000);
+  assert.equal(balance(state.records,state.payments).outstanding,33000);
+});
+test('timestamped attendance rejects out-of-order events and captures elapsed, break and net minutes',()=>{
+  const state=seed();
+  const base={type:'clock',worker:'raju'};
+  state.records=[];
+  assert.throws(()=>mutate(state,'worker',{...base,event:'out'}),/order/);
+  mutate(state,'worker',{...base,event:'in'});
+  state.clocks[0].at=new Date(Date.now()-121*60000).toISOString();
+  mutate(state,'worker',{...base,event:'break'});
+  state.clocks[1].at=new Date(Date.now()-31*60000).toISOString();
+  mutate(state,'worker',{...base,event:'resume'});
+  mutate(state,'worker',{...base,event:'out'});
+  const claim=state.records[0].claims.worker;
+  assert.equal(claim.minutes,121);
+  assert.equal(claim.breakMinutes,31);
+  assert.equal(wages(state.records[0].terms,claim).net,90);
+});
+test('HTTP release flow, authorization, session isolation, duplicate retries and SQLite restart',async()=>{
+  const folder=mkdtempSync(join(tmpdir(),'shramvaani-'));
+  let server, url, cookie;
+  const start=async()=>{
+    server=createApp(folder).listen(0,'127.0.0.1');
+    await once(server,'listening');
+    url='http://127.0.0.1:'+server.address().port;
+  };
+  const stop=async()=>{
+    const closed=once(server,'close');
+    server.close();
+    await closed;
+    server=undefined;
+  };
+  const state=async(role='worker',worker='raju')=>(await fetch(url+'/api/state?role='+role+'&worker='+worker,{headers:{cookie}})).json();
+  const post=(role,action,key=randomUUID(),confirmed=true)=>fetch(url+'/api/action',{method:'POST',headers:{cookie,'Content-Type':'application/json'},body:JSON.stringify({role,key,action,confirmed})});
+  try {
+    await start();
+    const health=await fetch(url+'/api/health');
+    assert.equal(health.status,200);
+    const html=await (await fetch(url)).text();
+    assert.match(html,/ShramVaani/);
+    const first=await fetch(url+'/api/state?role=worker');
+    cookie=first.headers.get('set-cookie').split(';')[0];
+    assert.equal((await first.json()).records[0].comparison.disputed,30000);
+    const date=today(), worker='suresh';
+    const terms={type:'propose',worker,rate:80000,regularMinutes:480,overtimeRate:15000,basis:'daily',schedule:'Saturday',effective:date};
+    assert.equal((await post('worker',terms)).status,403);
+    assert.equal((await post('contractor',{...terms,rate:-1})).status,400);
+    assert.equal((await post('contractor',terms)).status,200);
+    const {agreements}=await state('worker',worker);
+    const agreement=agreements.find(x=>x.status==='Proposed');
+    assert.equal(agreement.version,2);
+    assert.equal((await post('worker',{type:'agreementReply',worker,id:agreement.id,reply:'accept'})).status,200);
+    for (const [role,minutes] of [['worker',600],['contractor',480]]) assert.equal((await post(role,{type:'claim',worker,date,minutes,breakMinutes:0})).status,200);
+    assert.equal((await state('worker',worker)).balances[worker].disputed,30000);
+    const payment={type:'pay',worker,date,amount:30000,method:'UPI',kind:'settlement'};
+    assert.equal((await post('contractor',payment,randomUUID(),false)).status,400);
+    const key=randomUUID();
+    assert.equal((await post('contractor',payment,key)).status,200);
+    assert.equal((await post('contractor',payment,key)).status,200);
+    assert.equal((await post('contractor',{...payment,amount:100},key)).status,409);
+    const claimed=(await state('worker',worker)).payments;
+    assert.equal(claimed.length,1);
+    assert.equal((await post('worker',{type:'paymentReply',worker,id:claimed[0].id,received:30000})).status,200);
+    assert.equal((await state('worker',worker)).balances[worker].outstanding,50000);
+    assert.equal((await post('contractor',{type:'resolution',worker,date,minutes:600,breakMinutes:0})).status,200);
+    const resolution=(await state('worker',worker)).records[0].resolution;
+    assert.equal((await post('contractor',{type:'resolutionReply',worker,date,id:resolution.id,reply:'accept'})).status,400);
+    assert.equal((await post('worker',{type:'resolutionReply',worker,date,id:resolution.id,reply:'accept'})).status,200);
+    assert.equal((await post('worker',{type:'concern',worker,note:'private note'})).status,200);
+    assert.equal((await state('contractor',worker)).concerns.length,0);
+    const other=await (await fetch(url+'/api/state?role=worker&worker=suresh')).json();
+    assert.equal(other.payments.length,0);
+    await stop();
+    await start();
+    const after=await state('worker',worker);
+    assert.equal(after.records[0].status,'Mutually resolved');
+    assert.equal(after.records[0].claims.contractor.minutes,480);
+    assert.equal(after.balances[worker].outstanding,80000);
+    assert.equal(after.audit.length,8);
+  } finally {
+    if (server) await stop();
+    rmSync(folder,{recursive:true,force:true});
+  }
+});
