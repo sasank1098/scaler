@@ -4,9 +4,12 @@ import { readFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { mutate, requireThat, seed, view } from './domain.mjs';
+import { accountRoutes } from './accounts.mjs';
+import { wagePdf } from './statement.mjs';
 
 const assets = new Map([
-  ['/', ['index.html','text/html']], ['/style.css',['style.css','text/css']],
+  ['/', ['landing.html','text/html']], ['/demo',['index.html','text/html']], ['/workspace',['index.html','text/html']],
+  ['/style.css',['style.css','text/css']], ['/landing.mjs',['landing.mjs','text/javascript']],
   ['/app.mjs',['app.mjs','text/javascript']], ['/voice.mjs',['voice.mjs','text/javascript']]
 ]);
 const base = new URL('./public/', import.meta.url);
@@ -23,8 +26,8 @@ export function createApp(directory = process.env.DATA_DIR || './data') {
       hash TEXT NOT NULL, PRIMARY KEY (session, key)
     );
     CREATE INDEX IF NOT EXISTS sessions_touched ON sessions(touched);
-    PRAGMA user_version=1;
   `);
+  const account = accountRoutes(db);
   const select = db.prepare('SELECT state FROM sessions WHERE id=?');
   const insert = db.prepare('INSERT INTO sessions VALUES (?,?,?)');
   const update = db.prepare('UPDATE sessions SET state=?, touched=? WHERE id=?');
@@ -33,7 +36,7 @@ export function createApp(directory = process.env.DATA_DIR || './data') {
   const limits = new Map();
   const server = createServer(async (req,res) => {
     const reply = (code, payload, type = 'application/json') => {
-      res.writeHead(code, { 'Content-Type':type + '; charset=utf-8' });
+      res.writeHead(code, { 'Content-Type':type + (type==='application/pdf'?'':'; charset=utf-8') });
       res.end(type === 'application/json' ? JSON.stringify(payload) : payload);
     };
     res.setHeader('X-Content-Type-Options','nosniff');
@@ -52,7 +55,8 @@ export function createApp(directory = process.env.DATA_DIR || './data') {
         db.prepare('SELECT 1').get();
         return reply(200,{status:'ok'});
       }
-      requireThat(['/api/state','/api/action'].includes(url.pathname),'Page unavailable.',404);
+      const real = url.pathname.startsWith('/api/auth/') || url.pathname==='/api/work' || url.pathname.startsWith('/api/work/');
+      requireThat(real || ['/api/state','/api/action','/api/statement'].includes(url.pathname),'Page unavailable.',404);
       const address = req.socket.remoteAddress;
       const bucket = Math.floor(Date.now() / 60000);
       const rate = limits.get(address);
@@ -60,9 +64,30 @@ export function createApp(directory = process.env.DATA_DIR || './data') {
         for (const [key,value] of limits) if (value.bucket !== bucket) limits.delete(key);
         limits.set(address,{bucket,count:1});
       } else requireThat(++rate.count <= 240,'Please wait a minute and try again.',429);
-      const token = /(?:^|; )sv=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
+      let body;
+      if (req.method==='POST') {
+        requireThat(req.headers['sec-fetch-site'] !== 'cross-site' && /^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? ''),'Use the same-site application.',403);
+        const chunks = [];
+        let length = 0;
+        for await (const chunk of req) {
+          length += chunk.length;
+          if (length > 16000) return reply(413,{error:'Request too large.'});
+          chunks.push(chunk);
+        }
+        try { body = JSON.parse(Buffer.concat(chunks)); } catch { requireThat(false,'Invalid JSON.'); }
+      }
+      if (real) return await account(req,res,url,reply,body);
+      const token = /(?:^|;\s*)sv=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
       let session = token && createHash('sha256').update(token).digest('hex');
       let saved = session && select.get(session);
+      if (url.pathname==='/api/statement' && req.method==='GET') {
+        requireThat(saved,'Open the demo before exporting.',401);
+        const worker=url.searchParams.get('worker') ?? 'raju';
+        const state=view(JSON.parse(saved.state),'worker',worker);
+        requireThat(state.balances[worker] && Object.hasOwn(state.balances,worker),'Worker unavailable.',404);
+        res.setHeader('Content-Disposition','attachment; filename="ShramVaani-demo-wage-statement.pdf"');
+        return reply(200,wagePdf(state,worker),'application/pdf');
+      }
       if (url.pathname === '/api/state' && req.method === 'GET') {
         if (!saved) {
           const secret = randomBytes(32).toString('hex');
@@ -78,16 +103,6 @@ export function createApp(directory = process.env.DATA_DIR || './data') {
       }
       requireThat(url.pathname === '/api/action' && req.method === 'POST','Method not allowed.',405);
       requireThat(saved,'Open the demo before submitting actions.',401);
-      requireThat(req.headers['sec-fetch-site'] !== 'cross-site' && /^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? ''),'Use the same-site demo application.',403);
-      const chunks = [];
-      let length = 0;
-      for await (const chunk of req) {
-        length += chunk.length;
-        if (length > 16000) return reply(413,{error:'Request too large.'});
-        chunks.push(chunk);
-      }
-      let body;
-      try { body = JSON.parse(Buffer.concat(chunks)); } catch { requireThat(false,'Invalid JSON.'); }
       const { role, key, action, confirmed } = body ?? {};
       requireThat(['worker','contractor'].includes(role) && typeof key === 'string' && /^[a-f0-9-]{36}$/.test(key) && action && typeof action.type === 'string' && confirmed === true,'Review and explicitly confirm this action.');
       const hash = createHash('sha256').update(JSON.stringify({role,action})).digest('hex');

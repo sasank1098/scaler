@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en-IN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ShramVaani</title><link rel="stylesheet" href="/style.css"><script type="module" src="/landing.mjs"></script></head>
+<body class="landing">
+<header class="landing-top"><a class="brand" href="/">◉ <span>Shram<b>Vaani</b></span></a><label><span data-text="language">Language</span> <select id="language"><option value="en-IN">English</option><option value="hi-IN">हिन्दी</option><option value="te-IN">తెలుగు</option></select></label></header>
+<main class="landing-main">
+  <section class="landing-hero">
+    <p class="eyebrow" data-text="label">WORK AND WAGES</p>
+    <h1 data-text="tagline">Every hour counts. Every rupee matters.</h1>
+    <p data-text="intro">Agree on wages, keep your own record of hours, and confirm what was paid. Speak or type in your preferred language.</p>
+    <div class="tools"><button class="primary" id="worker-register" data-text="worker">Register as a worker</button><button id="contractor-register" data-text="contractor">Register as a contractor</button></div>
+    <div class="tools"><button id="signin" data-text="signin">Sign in</button><a class="button-link" href="/demo" data-text="demo">Explore interactive demo</a><a class="button-link" href="/workspace" id="continue" data-text="continue" hidden>Open my workspace</a></div>
+  </section>
+  <section class="landing-example" aria-labelledby="example"><span class="eyebrow" data-text="exampleLabel">EXAMPLE FROM THE DEMO</span><h2 id="example" data-text="example">Two records. One clear difference.</h2><dl><div><dt data-text="workerClaim">Worker reported</dt><dd>₹1,100</dd></div><div><dt data-text="contractorClaim">Contractor reported</dt><dd>₹800</dd></div><div><dt data-text="dispute">Disputed wages</dt><dd>₹300</dd></div></dl><p data-text="demoNote">Try the fictional Raju example without creating an account.</p></section>
+</main>
+<dialog id="auth-dialog"><form id="auth-form"><h2 id="auth-title">Sign in</h2><label id="name-field"><span data-text="name">Name</span><input name="name" autocomplete="name" maxlength="100"></label><label><span data-text="email">Email</span><input name="email" type="email" autocomplete="email" maxlength="254" required></label><label><span data-text="password">Password</span><input name="password" type="password" minlength="10" maxlength="256" required></label><p id="auth-status" role="status"></p><div><button type="button" id="auth-cancel" data-text="cancel">Cancel</button><button class="primary" id="auth-submit">Sign in</button></div></form></dialog>
+</body>
+</html>

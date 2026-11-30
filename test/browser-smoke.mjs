@@ -11,7 +11,7 @@ if (!chromePath) throw Error('Pass the path to a Chrome or Chromium executable.'
 const directory = mkdtempSync(join(tmpdir(),'shramvaani-browser-'));
 const server = createApp(directory).listen(0,'127.0.0.1');
 await once(server,'listening');
-const chrome = spawn(chromePath,['--headless','--disable-gpu','--remote-debugging-port=0','--user-data-dir='+directory,'http://127.0.0.1:'+server.address().port],{stdio:'ignore',windowsHide:true});
+const chrome = spawn(chromePath,['--headless','--disable-gpu','--remote-debugging-port=0','--user-data-dir='+directory,'http://127.0.0.1:'+server.address().port+'/demo'],{stdio:'ignore',windowsHide:true});
 const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn,message) {
   for (let attempt=0;attempt<60;attempt++) {

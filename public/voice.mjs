@@ -37,6 +37,7 @@ export function intent(text, context) {
   if (/^(yes|confirm|haan|हाँ|అవును)(?:\s|$)/.test(transcript) && context.reviewing) return {confirm:true};
   if (/^(cancel|no|nahi|नहीं|కాదు)(?:\s|$)/.test(transcript) && context.reviewing) return {cancel:true};
   if (/repeat|again|phir se|फिर से|మళ్ళీ/.test(transcript)) return {repeat:true};
+  if (/(?:read|review|hear|listen to|show)(?: the| my)? agreement|समझौता (?:सुनाओ|सुनाएँ|दिखाओ)|ఒప్పందం (?:చదవండి|చూపించండి)/.test(transcript)) return {query:'agreement',person};
   if (/mark.*present/.test(transcript) && role === 'contractor')
     return named.length && hours.length ? action('group',{workers:named.map(p=>p.id),minutes:Math.round(hours[0][1]*60),breakMinutes:0}) : stop('Say each worker’s name and the hours worked.');
   if (named.length > 1) return stop('Choose one worker for this command.');
@@ -50,9 +51,9 @@ export function intent(text, context) {
   }
   if (/everyone.*overtime/.test(transcript)) return {query:'overtime',person};
   if (/not acknowledged/.test(transcript)) return {query:'acknowledgments',person};
-  if (/agree|sahmat|सहमत|అంగీకరిస్తున్నాను/.test(transcript) && role === 'worker') {
+  if (/agree|sahmat|सहमत|स्वीकार|అంగీకరిస్తున్నాను|తిరస్కరిస్తున్నాను/.test(transcript) && role === 'worker') {
     const row = state.agreements.find(x=>x.worker===person && x.status==='Proposed');
-    return row ? action('agreementReply',{id:row.id,reply:/nahi|नहीं|reject|disagree/.test(transcript)?'reject':'accept'}) : stop('There is no pending agreement.');
+    return row ? action('agreementReply',{id:row.id,reply:/nahi|नहीं|अस्वीकार|reject|disagree|తిరస్కరిస్తున్నాను/.test(transcript)?'reject':'accept'}) : stop('There is no pending agreement.');
   }
   if (/agreement|daily wage|मजदूरी.*घंट|రోజు కూలి/.test(transcript) && role === 'contractor') {
     const schedule = /\b(?:every\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday|daily|weekly)\s*\.?$/.exec(transcript)?.[1];
@@ -66,7 +67,7 @@ export function intent(text, context) {
       return stop('Say the amount, Cash or UPI, and whether this is an advance or a wage settlement.');
     return action('pay',{amount:Math.round(amounts[0]*100),method:/upi/.test(transcript)?'UPI':'Cash',kind:/advance|अग्रिम/.test(transcript)?'advance':'settlement',date:state.today});
   }
-  if (/received|mila|मिले|मिला|అందాయి/.test(transcript) && role === 'worker') {
+  if (/received|mila|मिले|मिला|అందాయి|అందింది|అందుకున్నాను/.test(transcript) && role === 'worker') {
     const pending = state.payments.filter(x=>x.worker===person && x.received===null);
     return pending.length === 1 && amounts.length ? action('paymentReply',{id:pending[0].id,received:Math.round(amounts[0]*100)}) : stop('Open the payment and enter the amount you received.');
   }

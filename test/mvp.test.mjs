@@ -1,0 +1,117 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
+import { createApp } from '../server.mjs';
+import { intent } from '../public/voice.mjs';
+
+test('MVP workflow with independent accounts, additive migration, authorization and restart',async()=>{
+  const folder=mkdtempSync(join(tmpdir(),'shramvaani-mvp-'));
+  const old=new DatabaseSync(join(folder,'shramvaani.sqlite'));
+  old.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY,state TEXT NOT NULL,touched INTEGER NOT NULL); INSERT INTO sessions VALUES ('legacy','legacy row',1); PRAGMA user_version=1;");
+  old.close();
+  let server,base;
+  const start=async()=>{
+    server=createApp(folder).listen(0,'127.0.0.1');
+    await once(server,'listening');
+    base='http://127.0.0.1:'+server.address().port;
+  };
+  const stop=async()=>{
+    const closed=once(server,'close'); server.close(); await closed; server=null;
+  };
+  async function request(path,status,{cookie,body}={}){
+    const options={headers:cookie?{cookie}:{}};
+    if(body!==undefined) Object.assign(options,{method:'POST',headers:{...options.headers,'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const response=await fetch(base+path,options);
+    assert.equal(response.status,status,path);
+    if (response.headers.get('content-type')==='application/pdf') return Buffer.from(await response.arrayBuffer()).toString();
+    return {...await response.json(),cookie:response.headers.get('set-cookie')?.split(';')[0]};
+  }
+  const password='a-test-password-123';
+  const register=(name,role)=>request('/api/auth/register',201,{body:{name,role,email:name+'@example.test',password,locale:'en-IN'}});
+  try {
+    await start();
+    const schema=new DatabaseSync(join(folder,'shramvaani.sqlite'),{readOnly:true});
+    assert.equal(schema.prepare("SELECT state FROM sessions WHERE id='legacy'").get().state,'legacy row');
+    assert.equal(schema.prepare('PRAGMA user_version').get().user_version,2);
+    schema.close();
+    await request('/api/work',401);
+    const contractor=await register('Builder','contractor');
+    const worker=await register('Worker','worker');
+    const stranger=await register('Stranger','worker');
+    const otherContractor=await register('OtherBuilder','contractor');
+    await request('/api/work/invite',403,{cookie:worker.cookie,body:{site:'Hidden'}});
+    const invite=()=>request('/api/work/invite',201,{cookie:contractor.cookie,body:{site:'Madhapur'}});
+    const discarded=await invite();
+    await request('/api/work/invitation',200,{cookie:worker.cookie,body:{code:discarded.code,decision:'decline'}});
+    assert.equal((await request('/api/work',200,worker)).relationships.length,0);
+    await request('/api/work/invitation',404,{cookie:worker.cookie,body:{code:discarded.code,decision:'accept'}});
+    const {code}=await invite();
+    const invitation=await request('/api/work/invitation',200,{cookie:worker.cookie,body:{code}});
+    assert.equal(invitation.contractor,'Builder');
+    await request('/api/work/invitation',200,{cookie:worker.cookie,body:{code,decision:'accept'}});
+    const [relationship]=(await request('/api/work',200,worker)).relationships;
+    assert.equal((await request('/api/work',200,contractor)).relationships[0].id,relationship.id);
+    const query='?relationship='+relationship.id;
+    await request('/api/work/state'+query,404,stranger);
+    await request('/api/work/statement'+query,404,stranger);
+    await request('/api/work/state'+query,404,otherContractor);
+    assert.equal((await request('/api/work',200,otherContractor)).relationships.length,0);
+    const state=identity=>request('/api/work/state'+query,200,identity);
+    const id=worker.user.id;
+    const date=(await state(worker)).today;
+    const act=(identity,type,data={},status=200)=>request('/api/work/action',status,{cookie:identity.cookie,
+      body:{relationship:relationship.id,role:'contractor',key:randomUUID(),confirmed:true,action:{type,worker:id,...data}}});
+    const terms={rate:80000,regularMinutes:480,overtimeRate:15000,basis:'daily',schedule:'Weekly',effective:date};
+    await act(stranger,'claim',{minutes:600,breakMinutes:0},404);
+    await act(otherContractor,'pay',{amount:100,method:'Cash',kind:'advance'},404);
+    await act(worker,'propose',terms,403);
+    await act(contractor,'propose',{...terms,worker:stranger.user.id},403);
+    await act(contractor,'propose',terms);
+    const [agreement]=(await state(worker)).agreements;
+    const context={role:'worker',worker:id,state:await state(worker)};
+    for(const command of ['Read my agreement','समझौता सुनाओ','ఒప్పందం చదవండి']) assert.equal(intent(command,context).query,'agreement');
+    await act(worker,'agreementReply',{id:agreement.id,reply:'accept'});
+    for(const command of ['I worked ten hours','मैंने दस घंटे काम किया','నేను పది గంటలు పని చేశాను']) assert.equal(intent(command,context).action.minutes,600);
+    await act(worker,'claim',{date,minutes:600,breakMinutes:0});
+    await act(contractor,'claim',{date,minutes:480,breakMinutes:0});
+    await act(contractor,'claim',{date,minutes:600,breakMinutes:0},409);
+    const [claim]=(await state(worker)).records;
+    assert.equal(claim.comparison.disputed,30000);
+    const pdf=await request('/api/work/statement'+query,200,worker);
+    assert.match(pdf,/^%PDF-/);
+    assert.match(pdf,/Disputed INR 300\.00/);
+    await act(contractor,'resolution',{date,minutes:600,breakMinutes:0});
+    const [{resolution}]=(await state(worker)).records;
+    await act(worker,'resolutionReply',{date,id:resolution.id,reply:'accept'});
+    await act(contractor,'pay',{date,amount:80000,method:'UPI',kind:'settlement'});
+    const [payment]=(await state(worker)).payments;
+    context.state=await state(worker);
+    for(const command of ['I received 800 rupees','मुझे 800 रुपये मिले','నాకు 800 రూపాయలు అందాయి']) assert.equal(intent(command,context).action.received,80000);
+    await act(worker,'paymentReply',{id:payment.id,received:80000});
+    await act(contractor,'reset',{},403);
+    const demo=await request('/api/state?role=worker&worker=raju',200,worker);
+    assert.equal(demo.records[0].comparison.disputed,30000);
+    await request('/api/action',200,{cookie:demo.cookie+'; '+worker.cookie,body:{role:'worker',key:randomUUID(),confirmed:true,action:{type:'reset'}}});
+    assert.equal((await state(worker)).balances[id].outstanding,30000);
+    await stop(); await start();
+    assert.equal((await request('/api/auth/me',200,contractor)).user.role,'contractor');
+    assert.equal((await request('/api/auth/me',200,worker)).user.role,'worker');
+    const saved=await state(worker);
+    assert.equal(saved.records[0].claims.contractor.minutes,480);
+    assert.equal(saved.records[0].status,'Mutually resolved');
+    assert.equal(saved.balances[id].outstanding,30000);
+    await request('/api/auth/logout',200,{cookie:worker.cookie,body:{}});
+    await request('/api/work/state'+query,401,worker);
+    await request('/api/auth/login',401,{body:{email:'worker@example.test',password:'wrong-password'}});
+    const session=await request('/api/auth/login',200,{body:{email:'worker@example.test',password}});
+    assert.equal((await state(session)).balances[id].outstanding,30000);
+  } finally {
+    if(server) await stop();
+    rmSync(folder,{recursive:true,force:true});
+  }
+});
